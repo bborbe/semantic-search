@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.25.0
 
 - fix: raise the index save interval to 2 h — a ~140 MB index saved every minute still wrote ~2 MB/s and tripped the macOS disk-write limit
 - feat: reconcile a loaded index against the vault at startup (re-index files modified after the last save, drop deleted ones), so a crash between throttled saves loses nothing
