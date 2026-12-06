@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.24.0
 
 - fix: throttle incremental index saves to at most one per 60 s (`MIN_SAVE_INTERVAL`), with deferred saves written by the watcher tick and on exit — previously every changed file rewrote the whole FAISS index, a multi-GB disk-write storm under vault churn
 - feat: `LOG_FILE` env var writes logs to a size-rotated file (50 MB × 3); uvicorn logs propagate to the same handler
