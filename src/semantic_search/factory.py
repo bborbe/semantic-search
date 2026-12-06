@@ -1,5 +1,6 @@
 """Composition root for dependency wiring."""
 
+import atexit
 import logging
 from collections.abc import Sequence
 from threading import Lock
@@ -36,6 +37,8 @@ def create_indexer(content_paths: list[str]) -> VaultIndexer:
             _indexer = VaultIndexer(roots)
             _watcher = VaultWatcher(_indexer)
             _watcher.start(background=True)
+            # Index saves are throttled; write any deferred save on a clean exit.
+            atexit.register(_indexer.flush_pending_save, force=True)
     return _indexer
 
 

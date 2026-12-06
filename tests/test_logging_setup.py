@@ -1,6 +1,7 @@
 """Tests for semantic_search.logging_setup."""
 
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -42,3 +43,38 @@ class TestConfigureLoggingStream:
             "logger output leaked to stdout — would corrupt the stdio MCP "
             "protocol channel during `semantic-search-mcp serve`"
         )
+
+
+class TestConfigureLoggingFile:
+    """LOG_FILE routes logs to a size-rotated file."""
+
+    def test_log_file_uses_rotating_handler(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import logging.handlers
+
+        from semantic_search import logging_setup
+
+        root = logging.getLogger()
+        saved = list(root.handlers)
+        for handler in saved:
+            root.removeHandler(handler)
+        log_path = tmp_path / "sub" / "http.log"
+        monkeypatch.setenv("LOG_FILE", str(log_path))
+        try:
+            configure_logging("INFO")
+            handlers = [
+                h for h in root.handlers if isinstance(h, logging.handlers.RotatingFileHandler)
+            ]
+            assert len(handlers) == 1
+            assert handlers[0].maxBytes == logging_setup.LOG_FILE_MAX_BYTES
+            assert handlers[0].backupCount == logging_setup.LOG_FILE_BACKUP_COUNT
+            logging.getLogger("semantic_search.test").error("file-msg-6789")
+            handlers[0].flush()
+            assert "file-msg-6789" in log_path.read_text()
+        finally:
+            for handler in list(root.handlers):
+                root.removeHandler(handler)
+                handler.close()
+            for handler in saved:
+                root.addHandler(handler)
