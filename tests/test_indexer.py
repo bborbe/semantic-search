@@ -1634,3 +1634,84 @@ class TestVaultIgnoreIntegration:
                 duplicate_threshold=0.90,
             )
             assert indexer.duplicate_threshold == 0.90
+
+
+class TestVaultIndexerSaveThrottle:
+    """Incremental add/remove must not rewrite the whole index per file."""
+
+    def _indexer(self, vault: Path):  # type: ignore[no-untyped-def]
+        from semantic_search.indexer import VaultIndexer
+
+        indexer = VaultIndexer(str(vault))
+        indexer._maybe_compact = lambda: None  # type: ignore[method-assign]
+        return indexer
+
+    def test_flush_of_n_files_performs_one_save(self, temp_vault: Path) -> None:
+        """N add/remove calls inside one interval produce exactly one save."""
+        with patch("semantic_search.indexer.SentenceTransformer") as mock_st:
+            mock_st.return_value.get_sentence_embedding_dimension.return_value = 384
+            mock_st.return_value.encode.return_value = np.array([[0.1] * 384])
+
+            from semantic_search.indexer import _VaultEventHandler
+
+            for i in range(5):
+                (temp_vault / f"batch{i}.md").write_text(f"# Batch {i}")
+            indexer = self._indexer(temp_vault)
+            indexer._last_save = 0.0  # first save of the burst is due
+
+            saves: list[int] = []
+            real_save = indexer.save_index
+
+            def counting_save() -> None:
+                saves.append(1)
+                real_save()
+
+            indexer.save_index = counting_save  # type: ignore[method-assign]
+
+            handler = _VaultEventHandler(indexer)
+            for i in range(5):
+                handler._pending[str(temp_vault / f"batch{i}.md")] = 0.0
+            handler._pending_deletes.add(str(temp_vault / "test-note.md"))
+            handler._flush()
+
+            assert len(saves) == 1
+            assert indexer._save_pending is True  # later changes still owed
+
+    def test_deferred_save_written_when_interval_elapses(self, temp_vault: Path) -> None:
+        """A save skipped inside the interval is written once the interval passes."""
+        with patch("semantic_search.indexer.SentenceTransformer") as mock_st:
+            mock_st.return_value.get_sentence_embedding_dimension.return_value = 384
+            mock_st.return_value.encode.return_value = np.array([[0.1] * 384])
+
+            indexer = self._indexer(temp_vault)
+            with patch("semantic_search.indexer.time.monotonic", return_value=1000.0):
+                indexer.save_index()
+            mtime_before = indexer.meta_file.stat().st_mtime_ns
+
+            with patch("semantic_search.indexer.time.monotonic", return_value=1010.0):
+                indexer.remove_file_from_index(str(temp_vault / "test-note.md"))
+                assert indexer._save_pending is True
+                assert indexer.flush_pending_save() is False
+            assert indexer.meta_file.stat().st_mtime_ns == mtime_before
+
+            with patch("semantic_search.indexer.time.monotonic", return_value=1061.0):
+                assert indexer.flush_pending_save() is True
+            assert indexer._save_pending is False
+
+            from semantic_search.indexer import VaultIndexer
+
+            reloaded = VaultIndexer(str(temp_vault))
+            assert str(temp_vault / "test-note.md") not in reloaded._path_to_idx
+
+    def test_force_flush_ignores_interval(self, temp_vault: Path) -> None:
+        """flush_pending_save(force=True) writes a pending save immediately."""
+        with patch("semantic_search.indexer.SentenceTransformer") as mock_st:
+            mock_st.return_value.get_sentence_embedding_dimension.return_value = 384
+            mock_st.return_value.encode.return_value = np.array([[0.1] * 384])
+
+            indexer = self._indexer(temp_vault)
+            indexer.save_index()
+            indexer.remove_file_from_index(str(temp_vault / "test-note.md"))
+            assert indexer._save_pending is True
+            assert indexer.flush_pending_save(force=True) is True
+            assert indexer.flush_pending_save(force=True) is False  # nothing pending

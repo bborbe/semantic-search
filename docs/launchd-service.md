@@ -64,6 +64,8 @@ Create `~/Library/LaunchAgents/com.github.bborbe.semantic-search-http.plist`:
         <string>/Users/YOUR_USER/Documents/Obsidian/Personal,/Users/YOUR_USER/Documents/Obsidian/Work</string>
         <key>LOG_LEVEL</key>
         <string>INFO</string>
+        <key>LOG_FILE</key>
+        <string>/Users/YOUR_USER/Library/Logs/semantic-search/http.log</string>
     </dict>
     <key>RunAtLoad</key>
     <true/>
@@ -82,6 +84,7 @@ Create `~/Library/LaunchAgents/com.github.bborbe.semantic-search-http.plist`:
 - Replace the binary path with the output of `command -v semantic-search-http`.
 - **launchd does NOT expand `~`** — use absolute paths everywhere, including inside `CONTENT_PATH`.
 - `CONTENT_PATH` is comma-separated (no spaces after commas).
+- `LOG_FILE` (optional) sends logs to a size-rotated file (50 MB × 3 backups) instead of stderr, so an always-on service cannot grow its log without bound. `StandardOutPath` / `StandardErrorPath` then only catch output from before logging is configured.
 
 Load and start the service:
 

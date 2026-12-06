@@ -483,4 +483,6 @@ def main() -> None:
     logger.info("  GET  /duplicates?file=...&threshold=0.85&scope=...")
     logger.info("  GET/POST /reindex")
     logger.info("  MCP  /mcp  (streamable HTTP transport)")
-    uvicorn.run(app, host=args.host, port=args.port)
+    # log_config=None: uvicorn's records propagate to the root handler, so a
+    # LOG_FILE rotation bound covers its access log too.
+    uvicorn.run(app, host=args.host, port=args.port, log_config=None)

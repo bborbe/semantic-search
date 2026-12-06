@@ -37,6 +37,11 @@ def _path_within_roots(path: Path, roots: Sequence[Path]) -> bool:
 
 
 class VaultIndexer:
+    # Minimum seconds between two incremental index saves. save_index rewrites
+    # the whole FAISS index plus meta JSON, so saving on every file event turns
+    # steady vault churn into a sustained disk-write storm.
+    MIN_SAVE_INTERVAL: float = 60.0
+
     """Indexes markdown files and provides semantic search."""
 
     def __init__(
@@ -75,6 +80,8 @@ class VaultIndexer:
         self._dirty_during_compact: set[str] = set()  # paths added/updated during compaction
         self._deleted_during_compact: set[str] = set()  # paths removed during compaction
         self._ignores: dict[Path, VaultIgnore] = {vp: VaultIgnore(vp) for vp in self.vault_paths}
+        self._save_pending: bool = False  # in-memory index changed since the last save
+        self._last_save: float = 0.0  # time.monotonic() of the last save_index
         self._load_index()
 
     def _migrate_from_tempdir(self, content_hash: str) -> None:
@@ -186,11 +193,39 @@ class VaultIndexer:
                     )
                 os.replace(faiss_tmp, self.index_file)
                 os.replace(meta_tmp, self.meta_file)
+                self._save_pending = False
+                self._last_save = time.monotonic()
             finally:
                 for tmp in (faiss_tmp, meta_tmp):
                     if tmp.exists():
                         tmp.unlink()
         logger.info("[Indexer] Index saved")
+
+    def request_save(self) -> None:
+        """Mark the index dirty and save it only if MIN_SAVE_INTERVAL has elapsed.
+
+        Incremental add/remove call this instead of save_index, so a burst of
+        file events produces at most one full index rewrite per interval. A save
+        skipped here stays pending and is written by flush_pending_save, which
+        the watcher loop calls every tick.
+        """
+        with self._index_lock:
+            self._save_pending = True
+        self.flush_pending_save()
+
+    def flush_pending_save(self, force: bool = False) -> bool:
+        """Write a pending save if one is due (or unconditionally with force).
+
+        Returns True when a save was written.
+        """
+        with self._index_lock:
+            if not self._save_pending:
+                return False
+            due = time.monotonic() - self._last_save >= self.MIN_SAVE_INTERVAL
+        if not (due or force):
+            return False
+        self.save_index()
+        return True
 
     def _read_file(self, file_path: Path) -> str | None:
         """Read file with encoding fallback."""
@@ -366,7 +401,7 @@ class VaultIndexer:
                 self._dirty_during_compact.add(path_str)
                 self._deleted_during_compact.discard(path_str)
 
-        self.save_index()
+        self.request_save()
         self._maybe_compact()
         logger.info(f"[Indexer] Indexed {file_path} (idx={new_idx})")
 
@@ -390,7 +425,7 @@ class VaultIndexer:
                 self._deleted_during_compact.add(path_str)
                 self._dirty_during_compact.discard(path_str)
 
-        self.save_index()
+        self.request_save()
         self._maybe_compact()
         logger.info(f"[Indexer] Removed {file_path} (idx={old_idx})")
 
@@ -820,13 +855,22 @@ class VaultWatcher:
         try:
             while True:
                 time.sleep(1)
+                self._tick()
         except KeyboardInterrupt:
             self.stop()
+
+    def _tick(self) -> None:
+        """Write a deferred index save once its interval has elapsed."""
+        try:
+            self.indexer.flush_pending_save()
+        except Exception:
+            logger.exception("[Watcher] Deferred index save failed")
 
     def stop(self) -> None:
         if self._observer:
             self._observer.stop()
             self._observer.join()
+        self.indexer.flush_pending_save(force=True)
 
 
 class _VaultEventHandler(FileSystemEventHandler):
