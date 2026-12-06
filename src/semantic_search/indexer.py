@@ -163,7 +163,10 @@ class VaultIndexer:
                 f"[Indexer] Loaded index with {len(self.meta)} entries, "
                 f"{len(self._tombstones)} tombstones"
             )
-            self._reconcile_after_load()
+            try:
+                self._reconcile_after_load()
+            except Exception as e:
+                logger.error(f"[Indexer] Reconcile after load failed, serving the saved index: {e}")
         else:
             with self._index_lock:
                 self.index = faiss.IndexFlatIP(self.model.get_sentence_embedding_dimension())
@@ -197,10 +200,18 @@ class VaultIndexer:
                 if newer or str(file_path) not in known:
                     changed.append(file_path)
         gone = [p for p in known if not Path(p).exists()]
+        # One unreadable file must not stop the service from starting, exactly
+        # as in rebuild_index, so each mutation is guarded on its own.
         for p in gone:
-            self.remove_file_from_index(p)
+            try:
+                self.remove_file_from_index(p)
+            except Exception as e:
+                logger.error(f"[Indexer] Reconcile failed to drop {p}: {e}")
         for file_path in changed:
-            self.add_file_to_index(file_path)
+            try:
+                self.add_file_to_index(file_path)
+            except Exception as e:
+                logger.error(f"[Indexer] Reconcile failed to index {file_path}: {e}")
         logger.info(
             f"[Indexer] Reconciled after load: {len(changed)} changed/new, {len(gone)} removed"
         )
