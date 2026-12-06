@@ -3,6 +3,7 @@
 import logging
 import re
 import threading
+import time
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -1059,7 +1060,9 @@ class TestCacheMigration:
                 mock_st.return_value.encode.return_value = np.array([[0.1] * 384])
 
                 # Mock faiss.read_index so we don't try to parse the fake bytes
-                with patch("semantic_search.indexer.faiss.read_index") as mock_read:
+                with patch("semantic_search.indexer.faiss.read_index") as mock_read, patch(
+                    "semantic_search.indexer.VaultIndexer._reconcile_after_load"
+                ):
                     mock_read.return_value = Mock(ntotal=0)
                     with patch(
                         "semantic_search.indexer.user_cache_dir",
@@ -1115,7 +1118,9 @@ class TestCacheMigration:
                 mock_st.return_value.get_sentence_embedding_dimension.return_value = 384
                 mock_st.return_value.encode.return_value = np.array([[0.1] * 384])
 
-                with patch("semantic_search.indexer.faiss.read_index") as mock_read:
+                with patch("semantic_search.indexer.faiss.read_index") as mock_read, patch(
+                    "semantic_search.indexer.VaultIndexer._reconcile_after_load"
+                ):
                     mock_read.return_value = Mock(ntotal=1)
                     with patch(
                         "semantic_search.indexer.user_cache_dir",
@@ -1657,7 +1662,10 @@ class TestVaultIndexerSaveThrottle:
             for i in range(5):
                 (temp_vault / f"batch{i}.md").write_text(f"# Batch {i}")
             indexer = self._indexer(temp_vault)
-            indexer._last_save = 0.0  # first save of the burst is due
+            # Relative to now: a bare 0.0 only reads as "due" when the host
+            # uptime already exceeds the interval, so it passed locally and
+            # failed on a fresh CI runner.
+            indexer._last_save = time.monotonic() - indexer.MIN_SAVE_INTERVAL - 1
 
             saves: list[int] = []
             real_save = indexer.save_index
@@ -1688,13 +1696,15 @@ class TestVaultIndexerSaveThrottle:
                 indexer.save_index()
             mtime_before = indexer.meta_file.stat().st_mtime_ns
 
+            (temp_vault / "test-note.md").unlink()
             with patch("semantic_search.indexer.time.monotonic", return_value=1010.0):
                 indexer.remove_file_from_index(str(temp_vault / "test-note.md"))
                 assert indexer._save_pending is True
                 assert indexer.flush_pending_save() is False
             assert indexer.meta_file.stat().st_mtime_ns == mtime_before
 
-            with patch("semantic_search.indexer.time.monotonic", return_value=1061.0):
+            due = 1000.0 + indexer.MIN_SAVE_INTERVAL + 1
+            with patch("semantic_search.indexer.time.monotonic", return_value=due):
                 assert indexer.flush_pending_save() is True
             assert indexer._save_pending is False
 
@@ -1715,3 +1725,63 @@ class TestVaultIndexerSaveThrottle:
             assert indexer._save_pending is True
             assert indexer.flush_pending_save(force=True) is True
             assert indexer.flush_pending_save(force=True) is False  # nothing pending
+
+    def test_reload_reconciles_changes_after_last_save(self, temp_vault: Path) -> None:
+        """Edits, new files and deletions after the last save survive a restart."""
+        import os
+
+        with patch("semantic_search.indexer.SentenceTransformer") as mock_st:
+            mock_st.return_value.get_sentence_embedding_dimension.return_value = 384
+            mock_st.return_value.encode.return_value = np.array([[0.1] * 384])
+
+            from semantic_search.indexer import VaultIndexer
+
+            indexer = self._indexer(temp_vault)
+            indexer.save_index()
+            saved_at = indexer.index_file.stat().st_mtime
+
+            new_file = temp_vault / "after-save.md"
+            new_file.write_text("# After save")
+            os.utime(new_file, (saved_at + 10, saved_at + 10))
+            (temp_vault / "test-note.md").unlink()
+
+            reloaded = VaultIndexer(str(temp_vault))
+            assert str(new_file) in reloaded._path_to_idx
+            assert str(temp_vault / "test-note.md") not in reloaded._path_to_idx
+
+    def test_reconcile_saves_once_after_every_file(self, temp_vault: Path) -> None:
+        """Reconcile applies all changes before its single save.
+
+        A save in the middle would move the index mtime past files not yet
+        reconciled, so a second crash would leave them permanently stale.
+        """
+        import os
+
+        with patch("semantic_search.indexer.SentenceTransformer") as mock_st:
+            mock_st.return_value.get_sentence_embedding_dimension.return_value = 384
+            mock_st.return_value.encode.return_value = np.array([[0.1] * 384])
+
+            from semantic_search.indexer import VaultIndexer
+
+            indexer = self._indexer(temp_vault)
+            indexer.save_index()
+            saved_at = indexer.index_file.stat().st_mtime
+
+            new_files = [temp_vault / f"late{i}.md" for i in range(3)]
+            for f in new_files:
+                f.write_text(f"# {f.stem}")
+                os.utime(f, (saved_at + 10, saved_at + 10))
+
+            saves: list[int] = []
+            real_save = VaultIndexer.save_index
+
+            def counting_save(self_index) -> None:  # type: ignore[no-untyped-def]
+                saves.append(1)
+                real_save(self_index)
+
+            with patch.object(VaultIndexer, "save_index", counting_save):
+                reloaded = VaultIndexer(str(temp_vault))
+
+            assert len(saves) == 1
+            for f in new_files:
+                assert str(f) in reloaded._path_to_idx

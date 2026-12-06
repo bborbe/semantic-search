@@ -39,8 +39,11 @@ def _path_within_roots(path: Path, roots: Sequence[Path]) -> bool:
 class VaultIndexer:
     # Minimum seconds between two incremental index saves. save_index rewrites
     # the whole FAISS index plus meta JSON, so saving on every file event turns
-    # steady vault churn into a sustained disk-write storm.
-    MIN_SAVE_INTERVAL: float = 60.0
+    # steady vault churn into a sustained disk-write storm. A large index
+    # (~140 MB) saved every minute still writes ~2 MB/s, so the interval is
+    # long; _reconcile_after_load recovers anything changed after the last
+    # save if the process dies before it flushes.
+    MIN_SAVE_INTERVAL: float = 2 * 60 * 60.0
 
     """Indexes markdown files and provides semantic search."""
 
@@ -160,6 +163,10 @@ class VaultIndexer:
                 f"[Indexer] Loaded index with {len(self.meta)} entries, "
                 f"{len(self._tombstones)} tombstones"
             )
+            try:
+                self._reconcile_after_load()
+            except Exception as e:
+                logger.error(f"[Indexer] Reconcile after load failed, serving the saved index: {e}")
         else:
             with self._index_lock:
                 self.index = faiss.IndexFlatIP(self.model.get_sentence_embedding_dimension())
@@ -167,6 +174,56 @@ class VaultIndexer:
                 self._path_to_idx = {}
             logger.info("[Indexer] No existing index found. Building initial index...")
             self.rebuild_index()
+
+    def _reconcile_after_load(self) -> None:
+        """Bring a loaded index up to date with changes made after its last save.
+
+        Saves are throttled, so a crash can lose edits made since the last
+        save. Re-index files modified after the saved index file and drop
+        entries whose file no longer exists.
+        """
+        try:
+            saved_at = self.index_file.stat().st_mtime
+        except OSError:
+            return
+        with self._index_lock:
+            known = set(self._path_to_idx)
+        changed: list[Path] = []
+        for vault_path in self.vault_paths:
+            for file_path in vault_path.rglob("*.md"):
+                if ".semantic-search" in str(file_path) or self._is_ignored(vault_path, file_path):
+                    continue
+                try:
+                    newer = file_path.stat().st_mtime > saved_at
+                except OSError:
+                    continue
+                if newer or str(file_path) not in known:
+                    changed.append(file_path)
+        gone = [p for p in known if not Path(p).exists()]
+        if not changed and not gone:
+            return
+        # Hold the save until every mutation is applied. A save in the middle
+        # rewrites the index file, moving the mtime baseline past files not yet
+        # reconciled, so a second crash would leave them permanently stale —
+        # exactly the guarantee this reconcile exists to provide.
+        with self._index_lock:
+            self._last_save = time.monotonic()
+        # One unreadable file must not stop the service from starting, exactly
+        # as in rebuild_index, so each mutation is guarded on its own.
+        for p in gone:
+            try:
+                self.remove_file_from_index(p)
+            except Exception as e:
+                logger.error(f"[Indexer] Reconcile failed to drop {p}: {e}")
+        for file_path in changed:
+            try:
+                self.add_file_to_index(file_path)
+            except Exception as e:
+                logger.error(f"[Indexer] Reconcile failed to index {file_path}: {e}")
+        self.save_index()
+        logger.info(
+            f"[Indexer] Reconciled after load: {len(changed)} changed/new, {len(gone)} removed"
+        )
 
     def save_index(self) -> None:
         """Persist index to disk atomically.
