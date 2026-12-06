@@ -200,6 +200,14 @@ class VaultIndexer:
                 if newer or str(file_path) not in known:
                     changed.append(file_path)
         gone = [p for p in known if not Path(p).exists()]
+        if not changed and not gone:
+            return
+        # Hold the save until every mutation is applied. A save in the middle
+        # rewrites the index file, moving the mtime baseline past files not yet
+        # reconciled, so a second crash would leave them permanently stale —
+        # exactly the guarantee this reconcile exists to provide.
+        with self._index_lock:
+            self._last_save = time.monotonic()
         # One unreadable file must not stop the service from starting, exactly
         # as in rebuild_index, so each mutation is guarded on its own.
         for p in gone:
@@ -212,6 +220,7 @@ class VaultIndexer:
                 self.add_file_to_index(file_path)
             except Exception as e:
                 logger.error(f"[Indexer] Reconcile failed to index {file_path}: {e}")
+        self.save_index()
         logger.info(
             f"[Indexer] Reconciled after load: {len(changed)} changed/new, {len(gone)} removed"
         )

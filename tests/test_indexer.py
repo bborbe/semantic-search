@@ -3,6 +3,7 @@
 import logging
 import re
 import threading
+import time
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -1661,7 +1662,10 @@ class TestVaultIndexerSaveThrottle:
             for i in range(5):
                 (temp_vault / f"batch{i}.md").write_text(f"# Batch {i}")
             indexer = self._indexer(temp_vault)
-            indexer._last_save = 0.0  # first save of the burst is due
+            # Relative to now: a bare 0.0 only reads as "due" when the host
+            # uptime already exceeds the interval, so it passed locally and
+            # failed on a fresh CI runner.
+            indexer._last_save = time.monotonic() - indexer.MIN_SAVE_INTERVAL - 1
 
             saves: list[int] = []
             real_save = indexer.save_index
@@ -1744,3 +1748,40 @@ class TestVaultIndexerSaveThrottle:
             reloaded = VaultIndexer(str(temp_vault))
             assert str(new_file) in reloaded._path_to_idx
             assert str(temp_vault / "test-note.md") not in reloaded._path_to_idx
+
+    def test_reconcile_saves_once_after_every_file(self, temp_vault: Path) -> None:
+        """Reconcile applies all changes before its single save.
+
+        A save in the middle would move the index mtime past files not yet
+        reconciled, so a second crash would leave them permanently stale.
+        """
+        import os
+
+        with patch("semantic_search.indexer.SentenceTransformer") as mock_st:
+            mock_st.return_value.get_sentence_embedding_dimension.return_value = 384
+            mock_st.return_value.encode.return_value = np.array([[0.1] * 384])
+
+            from semantic_search.indexer import VaultIndexer
+
+            indexer = self._indexer(temp_vault)
+            indexer.save_index()
+            saved_at = indexer.index_file.stat().st_mtime
+
+            new_files = [temp_vault / f"late{i}.md" for i in range(3)]
+            for f in new_files:
+                f.write_text(f"# {f.stem}")
+                os.utime(f, (saved_at + 10, saved_at + 10))
+
+            saves: list[int] = []
+            real_save = VaultIndexer.save_index
+
+            def counting_save(self_index) -> None:  # type: ignore[no-untyped-def]
+                saves.append(1)
+                real_save(self_index)
+
+            with patch.object(VaultIndexer, "save_index", counting_save):
+                reloaded = VaultIndexer(str(temp_vault))
+
+            assert len(saves) == 1
+            for f in new_files:
+                assert str(f) in reloaded._path_to_idx
