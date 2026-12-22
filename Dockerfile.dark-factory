@@ -1,0 +1,5 @@
+# The dark-factory image plus a Rust toolchain; see CLAUDE.md
+FROM bborbe/claude-yolo:v0.18.1
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal -c clippy -c rustfmt --default-toolchain 1.100.1 \
+ && chmod -R a+rwX /usr/local/rustup /usr/local/cargo

@@ -1,11 +1,8 @@
-# Rust Port Contract
+# Behaviour
 
-What the Rust binaries must reproduce from the Python service, and the few places they may differ. The Python source stays the reference until the switch; where this page and the Python code disagree, the Python code wins and this page gets fixed.
+How `semantic-search` reads, embeds, searches and saves notes. The programs replaced a Python version (up to v0.26.0) and were checked against it on 82,942 notes without a difference; a few rules below look odd because existing notes, ignore files and clients rely on them.
 
-## Layout
-
-- The Rust crate lives in `rust/` in this repo. Python stays untouched in `src/semantic_search/`.
-- Three binaries with the same names and arguments as today: `semantic-search-http`, `semantic-search-mcp`, `semantic-search`.
+- Three programs share one library: `semantic-search-http`, `semantic-search-mcp`, `semantic-search`.
 - Platforms: macOS arm64 (GPU through Metal) and Linux (CPU). Metal and Accelerate are macOS-only dependencies, so Linux builds and tests need no Apple frameworks.
 
 ## Embedding
@@ -31,7 +28,7 @@ Details that are easy to get wrong:
 - The body is cut off from the frontmatter *before* the YAML is parsed, so invalid YAML still loses its frontmatter text and just yields no metadata.
 - YAML follows PyYAML `safe_load` (YAML 1.1), and values are turned into text the way Python `str()` does it: `yes` becomes `True`, `1.10` becomes `1.1`, a null list item becomes `None`, a nested list becomes `['a', 'b']`.
 - One value PyYAML cannot construct, such as the date `2026-02-31`, discards the metadata of the whole file.
-- YAML that parses to something truthy other than a mapping makes the Python code raise, so that file is not indexed. The Rust port does the same.
+- YAML that parses to something truthy other than a mapping is an error, so that file is not indexed.
 - Falsy `title`, `tags` and `aliases` values (empty, `0`, `false`, null) are skipped.
 - Inline tags match `(?<!\w)#([\w\-/]+)` with Python's Unicode `\w`.
 - Files are read as UTF-8 and fall back to Latin-1. `\r\n` and `\r` become `\n`, as in Python text mode. This also applies to returned file content.
@@ -39,7 +36,7 @@ Details that are easy to get wrong:
 ## Which files are indexed
 
 - Every `*.md` below each root, in root order. Hidden directories are included in a full build. Directory symlinks are not followed. Paths containing `.semantic-search` are skipped.
-- `.semanticignore` at each root: gitignore rules relative to that root, as the Python library `pathspec` reads them (`rust/src/patterns.rs` lists where that differs from git). A bad pattern is skipped with a warning and the good ones still apply.
+- `.semanticignore` at each root: gitignore rules relative to that root, as the Python library `pathspec` reads them (`src/patterns.rs` lists where that differs from git). A bad pattern is skipped with a warning and the good ones still apply. The rules also apply when the root is a relative path or a symlink; up to v0.26.0 they did not.
 - A file that cannot be indexed is logged and skipped; it never stops a build.
 
 ## Search
@@ -47,29 +44,23 @@ Details that are easy to get wrong:
 - Exact inner product over all live vectors. Results are sorted by score, highest first.
 - A scope filter compares symlink-resolved paths. A scope never returns fewer than `top_k` results because out-of-scope files ranked higher.
 - Duplicates: score strictly above the threshold, the file itself excluded by resolved path. A relative file is tried against each root in order.
-- Content: the resolved path must be inside the allowed roots. That check runs before the existence check. Snippet rules as in `VaultIndexer.get_content`.
+- Content: the resolved path must be inside the allowed roots. That check runs before the existence check. A snippet is centred on the line that contains the most words of the query, or shows the first lines when none matches.
 
 ## Index cache
 
-- Own files in a `rust/` subdirectory of the Python cache directory (`<user cache>/semantic-search/<first 8 hex of md5 of the comma-joined resolved roots>/`). The Python cache files are never read, changed or deleted, so rolling back needs no rebuild.
+- `<user cache>/semantic-search/<first 8 hex of md5 of the comma-joined resolved roots>/rust/index.bin`. Files of the Python version next to that folder are left alone.
 - Vectors and paths go in one file with a magic number, format version, model name, dimension and checksum. It is written to a temporary file in the same directory and renamed.
 - A damaged, truncated or foreign file is logged, discarded and rebuilt.
 - Incremental changes save at most once every 2 hours, and on clean shutdown (SIGTERM and SIGINT).
-- After loading, files changed since the last save, new files and vanished files are reconciled, and saved once at the end.
+- After loading, files changed since the last save, new files and vanished files are reconciled, and saved once at the end. The modification time of the index file is the time up to which every change is known to be in it, not the time of the save.
 
-## Allowed differences
+## Servers
 
-| Area | Python | Rust |
-|---|---|---|
-| `/duplicates?threshold=` | changes the threshold for later MCP `check_duplicates` calls too (a bug) | applies to that request only; MCP always uses 0.85 |
-| MCP scope | bound when the session is created | read from each request's URL; clients send the same URL every time |
-| Text of HTTP 500 error messages | Python exception text | Rust error text; status code and JSON fields are the same |
-| Compaction | dead vectors pile up and trigger a full rebuild | never needed; a removed vector is replaced at once |
-| Overlapping roots | a file below two nested roots appears twice in results | appears once |
-| Folder moved out of a root | its notes stay in the results until the next start | removed at once |
-| stdio server | loads the model and index on the first tool call | the same |
-| `--version` | version of the installed package | top version of `CHANGELOG.md` at build time; `+unreleased` is added while that is `## Unreleased` |
-| Text of MCP answers to invalid arguments | Pydantic's validation text | a short sentence; both are tool errors (`isError`) |
-| Extreme frontmatter | read, as long as memory and recursion allow | nesting beyond 100 levels, or aliases that repeat more than 100,000 values, count as invalid: the note is indexed without metadata |
-| Log line wording | — | free, except `Manual reindex requested` and the routes at startup, which the scenarios look for; the same `LOG_LEVEL`, the same `LOG_FILE` rotation (50 MB, 3 backups) and no log output on stdout |
-| Scores | — | within 0.0001 |
+- `/duplicates?threshold=` applies to that request; the MCP tool always uses 0.85.
+- The scope of an MCP call is read from the URL of each request.
+- A note below two nested roots appears once in results.
+- The stdio server loads the model and the index on the first tool call, so it starts at once.
+- Bad arguments of a tool call are tool errors (`isError`) with a short sentence.
+- Frontmatter nested deeper than 100 levels, or with aliases that repeat more than 100,000 values, counts as invalid: the note is indexed without metadata.
+- Logs never go to stdout. The scenarios look for the line `Manual reindex requested` and the routes listed at startup.
+- `--version` prints the top version of `CHANGELOG.md` at build time, with `+unreleased` added while the top entry is `## Unreleased`.

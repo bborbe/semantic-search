@@ -1,15 +1,14 @@
-# Publishes the Rust binaries (rust/) and their Homebrew cask.
+# Publishes the binaries and their Homebrew cask.
 # See docs/releasing-semantic-search.md.
 version: 2
 
 project_name: semantic-search
 
-# The version is read from CHANGELOG.md by rust/build.rs, so it needs no flag here.
+# The version is read from CHANGELOG.md by build.rs, so it needs no flag here.
 builds:
   - &build
     id: semantic-search
     builder: rust
-    dir: rust
     binary: semantic-search
     tool: cargo
     command: build

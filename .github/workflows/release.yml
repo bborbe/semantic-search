@@ -1,7 +1,7 @@
 name: Release
 
-# Runs when a GitHub Release is PUBLISHED, not on a tag: every merge is tagged
-# automatically, and only a deliberate Release may reach Homebrew.
+# Runs when a GitHub Release is published. The release bot does that after every
+# merge with an "## Unreleased" section, so a merge ships to Homebrew.
 # See docs/releasing-semantic-search.md.
 on:
   release:

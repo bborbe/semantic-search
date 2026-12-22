@@ -1,50 +1,31 @@
-.PHONY: install sync format lint typecheck check test precommit check-versions release-check \
-	rust-format rust-check rust-test rust-build rust-precommit
+.PHONY: install format check test precommit build scenarios check-versions release-check
 
-# Install dependencies (alias for sync)
-install: sync
-
-# Sync dependencies
-sync:
-	@uv sync --all-extras
+# Install the three programs from this checkout into ~/.cargo/bin
+install:
+	cargo install --locked --path .
 
 format:
-	uv run ruff format .
-	uv run ruff check --fix . || true
+	cargo fmt
 
-lint:
-	uv run ruff check .
+check:
+	cargo fmt --check
+	cargo clippy --locked --all-targets --all-features -- -D warnings
 
-typecheck:
-	uv run mypy src
+test:
+	cargo test --locked --all-features
 
-check: lint typecheck
-
-test: sync
-	uv run pytest -v || test $$? -eq 5
-
-precommit: sync format test check
+precommit: format check test
 	@echo "✓ All precommit checks passed"
 
-# Rust port (rust/); separate from precommit, so the Python build needs no cargo
-rust-format:
-	cargo fmt --manifest-path rust/Cargo.toml
+build:
+	cargo build --locked --release
 
-rust-check:
-	cargo fmt --manifest-path rust/Cargo.toml --check
-	cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --all-features -- -D warnings
-
-rust-test:
-	cargo test --manifest-path rust/Cargo.toml --locked --all-features
-
-rust-build:
-	cargo build --manifest-path rust/Cargo.toml --locked --release
-
-rust-precommit: rust-format rust-check rust-test
-	@echo "✓ All Rust checks passed"
+# Walk scenarios/ with the release build and the real model
+scenarios: build
+	scripts/scenarios.sh target/release
 
 check-versions:
 	@bash scripts/check-versions.sh
 
-release-check: precommit check-versions
+release-check: precommit scenarios check-versions
 	@echo "ready to release"

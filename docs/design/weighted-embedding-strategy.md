@@ -72,7 +72,7 @@ This guide covers how to authenticate with our API...
 ## Benefits
 
 1. **Single embedding per file**: No increase in vector storage or search complexity
-2. **No change to search logic**: Same FAISS index, same search API
+2. **No change to search logic**: Same index, same search API
 3. **Tunable**: Weights can be adjusted based on empirical results
 4. **Short docs benefit naturally**: Higher signal-to-noise ratio
 5. **Long docs don't dominate**: Body truncation prevents dilution

@@ -109,7 +109,8 @@ fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The index file for a set of roots, next to the Python service's own cache.
+/// The index file for a set of roots. The `rust` folder keeps it apart from the
+/// files that the Python version, up to v0.26.0, left behind.
 pub fn index_file(roots: &[PathBuf]) -> Result<PathBuf> {
     let set = |name: &str| {
         std::env::var_os(name)
@@ -697,19 +698,19 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_index_is_rebuilt_and_the_python_cache_stays() {
+    fn a_damaged_index_is_rebuilt_and_other_files_stay() {
         let vault = Vault::new(NOTES);
-        let python = vault.dir.path().join("cache/vector_index.faiss");
-        fs::create_dir_all(python.parent().unwrap()).unwrap();
-        fs::write(&python, "python data").unwrap();
-        let before = python.metadata().unwrap().modified().unwrap();
+        let other = vault.dir.path().join("cache/vector_index.faiss");
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
+        fs::write(&other, "other data").unwrap();
+        let before = other.metadata().unwrap().modified().unwrap();
         drop(vault.open());
         let good = fs::read(vault.file()).unwrap();
         fs::write(vault.file(), &good[..good.len() / 2]).unwrap();
         assert_eq!(best(&vault.open(), "kafka backup"), "kafka.md");
         assert_eq!(fs::read(vault.file()).unwrap().len(), good.len());
-        assert_eq!(fs::read(&python).unwrap(), b"python data");
-        assert_eq!(python.metadata().unwrap().modified().unwrap(), before);
+        assert_eq!(fs::read(&other).unwrap(), b"other data");
+        assert_eq!(other.metadata().unwrap().modified().unwrap(), before);
     }
 
     #[test]

@@ -77,7 +77,7 @@ fn open(verbose: bool, label: &str, value: &str) -> Result<Option<Index>> {
     if verbose {
         eprintln!("Content path: {path}\n{label}: {value}\n");
     }
-    // The Python tool treats the whole value as one path here.
+    // Here the whole value is one path.
     Index::open(&[expand_home(&path)], embedder()?).map(Some)
 }
 

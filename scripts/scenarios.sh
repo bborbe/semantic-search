@@ -1,23 +1,19 @@
 #!/usr/bin/env bash
 #
-# Walk scenarios 001-006 with the binaries from a folder instead of `uv run`.
+# Walk scenarios 001-006 and check what they expect.
 #
-# Usage: scripts/rust-scenarios.sh BINARY_FOLDER
+# Usage: scripts/scenarios.sh BINARY_FOLDER
 #
-# A stand-in for `uv` runs the given binaries, so scenarios/helper is used
-# unchanged. Everything is written to a new temporary folder.
+# Everything is written to a new temporary folder.
 
 set -uo pipefail
 
-BINARIES=$(cd "${1:?usage: rust-scenarios.sh BINARY_FOLDER}" && pwd)
+BINARIES=$(cd "${1:?usage: scenarios.sh BINARY_FOLDER}" && pwd)
 HELPER=$(cd "$(dirname "$0")/../scenarios/helper" && pwd)
 WORK=$(mktemp -d)
 export HF_HOME=${HF_HOME:-$HOME/.cache/huggingface}
-mkdir "$WORK/bin" "$WORK/home"
-# shellcheck disable=SC2016
-printf '#!/bin/sh\nshift\ntool=$1\nshift\nexec "%s/$tool" "$@"\n' "$BINARIES" > "$WORK/bin/uv"
-chmod +x "$WORK/bin/uv"
-export PATH="$WORK/bin:$PATH" HOME="$WORK/home"
+mkdir "$WORK/home"
+export BINARIES HOME="$WORK/home"
 FAILED=0
 PID=
 trap '[ -z "$PID" ] || "$HELPER/stop-server.sh" "$PID"' EXIT
@@ -41,7 +37,7 @@ check "001 first line is JSON" jq -e .result.serverInfo <(head -1 001.out)
 check "001 only JSON on stdout" absent '^[^{]' 001.out
 check "001 log lines on stderr" grep -E '\b(INFO|DEBUG|WARNING|ERROR)\b' 001.err
 
-uv run semantic-search search kubernetes > 003.out 2> 003.err
+"$BINARIES/semantic-search" search kubernetes > 003.out 2> 003.err
 check "003 exit code 0" test $? -eq 0
 check "003 prints a note" grep -E '\.md(\s|:|$)' 003.out
 check "003 no log lines on stdout" absent "$LEVELS" 003.out

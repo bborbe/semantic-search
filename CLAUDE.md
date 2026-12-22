@@ -4,7 +4,7 @@ Semantic search over markdown files — MCP + REST modes.
 
 ## Release Checklist
 
-**Before `dark-factory prompt approve`**: walk `scenarios/` against the working tree.
+**Before `dark-factory prompt approve`**: run `make scenarios`, which walks `scenarios/` against the working tree.
 
 `autoRelease` is **off** for this repo — `.dark-factory.yaml` sets no `autoRelease` key, and `dark-factory config` resolves it to `false`. Verified 2026-08-17; check with `dark-factory config | grep autoRelease` rather than trusting this line. Consequences, traced through the dark-factory source:
 
@@ -14,7 +14,7 @@ Semantic search over markdown files — MCP + REST modes.
 
 **But a second, separate flag does release:** `.maintainer.yaml` sets `release.autoRelease: true`, so once a commit with `## Unreleased` bullets reaches `master`, the maintainer-watcher bot tags and releases it automatically. The real checkpoint is therefore **push**, not approve — approving ships nothing, pushing ships everything. Walk the gate before approving anyway, since approve → push is the path of least resistance.
 
-Skip the scenario gate only if `git diff $INSTALLED..HEAD --name-only` matches no `src/**.py | pyproject.toml | Makefile | tests/**.py` paths. See [docs/releasing-semantic-search.md](docs/releasing-semantic-search.md) for the full flow.
+Skip the scenario gate only if nothing in `src/`, `build.rs`, `Cargo.toml` or `Cargo.lock` changed. See [docs/releasing-semantic-search.md](docs/releasing-semantic-search.md) for the full flow.
 
 ## Dark Factory Workflow
 
@@ -88,43 +88,58 @@ Skip the scenario gate only if `git diff $INSTALLED..HEAD --name-only` matches n
 - **Before starting daemon** -- run `dark-factory status` first to check if one is already running.
 - **Start daemon in background** -- use Bash tool with `run_in_background: true` (not foreground, not detached with `&`)
 
+**dark-factory runs in an image with Rust**, because its default image has no `cargo`. `.dark-factory.yaml` names it; it is not published, so build it once per computer, and again when `Dockerfile.dark-factory` changes:
+
+```bash
+docker build -t local/claude-yolo-rust:v0.18.1 - < Dockerfile.dark-factory
+```
+
 ## Development Standards
 
 ### Toolchain
 
-- Python 3.13+, `uv` package manager, `hatchling` build backend
-- Source at `src/semantic_search/` (src/ layout)
-- Strict mypy enabled
+- Rust (stable), one crate at the top of the repo, three programs in `src/bin/`
+- Clippy without warnings, `cargo fmt`
 
 ### Build and test
 
-- `make precommit` — format + test + lint + typecheck
+- `make precommit` — format + lint + tests
 - `make test` — tests only
+- `make scenarios` — release build, then the scenarios with the real model
 
 ### Test conventions
 
-- pytest with pytest-asyncio
-- Tests in `tests/test_*.py`
-- `unittest.mock.patch` for mocking sentence-transformers and watchdog
+- Unit tests sit next to the code in `src/`
+- `tests/server.rs` starts the real programs and checks what clients see
+- Tests use `FakeEmbedder` (feature `fake-embedder`, environment variable `SEMANTIC_SEARCH_FAKE`), so they need no model and no network
 
 ## Architecture
 
 ```
-src/semantic_search/
-├── __main__.py      — CLI entry point (serve, search, duplicates)
-├── cli.py           — One-shot CLI commands
-├── factory.py       — Thread-safe singleton for indexer + watcher
-├── indexer.py       — VaultIndexer (FAISS index), VaultWatcher (watchdog)
-├── logging_setup.py — Logging configuration
-├── rest_server.py   — REST API mode
-└── server.py        — MCP server mode (fastmcp)
+src/
+├── bin/          — the three programs
+├── http.rs       — REST endpoints, /mcp, startup and shutdown
+├── mcp.rs        — the MCP tools, shared by HTTP and stdio
+├── cli.rs        — one-shot commands
+├── service.rs    — loads the index in the background and holds it
+├── index.rs      — build, update, save, reconcile, search
+├── vectors.rs    — the vector table and its file format
+├── watch.rs      — follows file changes
+├── embed.rs      — the embedding model (candle; Metal on macOS)
+├── text.rs       — from a note to the text that is embedded
+├── pyyaml.rs     — frontmatter values, printed the way Python does
+├── files.rs      — which files belong to a root
+├── patterns.rs   — the pattern language of .semanticignore
+├── scopes.rs     — the scope map
+└── logging.rs    — log level, rotated log file
 ```
 
 ## Key Design Decisions
 
-- **Weighted embeddings** — Filename 3x, title 3x, tags 2x, H1 2x, body 1x (see `docs/design/weighted-embedding-strategy.md`)
-- **Thread-safe singleton** — `factory.py` uses Lock for lazy init of indexer + watcher
-- **Temp dir for index** — FAISS index stored in `/tmp/semantic-search/{hash}/{pid}/`, not in vault
-- **Path-only meta** — `self.meta` stores only `{"path": ...}` per entry; file content is never kept in the index (path-only since the 2026-04-03 memory-leak fix)
-- **Two server modes** — MCP (fastmcp) for Claude Code, REST for HTTP clients; share same indexer
-- **src/ layout** — Package at `src/semantic_search/`, not root
+`docs/design/behaviour.md` has the details.
+
+- **Weighted embeddings** — filename 3x, title 3x, tags 2x, H1 2x, body 1x (see `docs/design/weighted-embedding-strategy.md`). Changing the prepared text changes every vector, so it needs a rebuild of every index.
+- **Exact search** — one dense table and a full scan; removed rows are replaced at once, so there is nothing to compact.
+- **One change lock** — updates, table swaps and saves take the same lock, first. Searches never wait for a save.
+- **The index file's modification time is a promise** — every change up to it is in the file. Startup re-reads what is newer, so a crash loses nothing.
+- **Index in the user cache folder**, not in the vault.

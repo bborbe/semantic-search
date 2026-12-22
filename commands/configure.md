@@ -8,7 +8,7 @@ description: Configure semantic-search HTTP service (launchd on macOS, systemd-u
 Walk the user through installing `semantic-search-http` as a background service so every Claude Code session shares one warm indexer. Covers:
 
 1. Pre-flight — detect existing instances, skip or add more
-2. Tool install via `uv tool install`
+2. Tool install with Homebrew (macOS) or cargo (Linux)
 3. Service unit creation (launchd on macOS, systemd-user on Linux), with optional instance label for multi-instance setups
 4. MCP registration in Claude config
 
@@ -70,24 +70,30 @@ command -v semantic-search-http || echo "MISSING"
 
 If missing, ask (single yes/no):
 
-> `semantic-search-http` not found. Install now via `uv tool install` (CPU-only)?
+> `semantic-search-http` not found. Install it now?
 
-If yes, run:
+If yes, on a Mac with Apple silicon:
 
 ```bash
-uv tool install --index https://download.pytorch.org/whl/cpu \
-  git+https://github.com/bborbe/semantic-search
+brew install bborbe/tap/semantic-search
 ```
 
-Re-check `command -v semantic-search-http`. If still missing, STOP and surface the install error.
+On Linux, or on an Intel Mac, `cargo` is needed (<https://rustup.rs>); use the latest release tag:
+
+```bash
+TAG=$(curl -fsS https://api.github.com/repos/bborbe/semantic-search/releases/latest | jq -r .tag_name)
+cargo install --locked --git https://github.com/bborbe/semantic-search --tag "$TAG"
+```
+
+The new binary is `$(brew --prefix)/bin/semantic-search-http` or `~/.cargo/bin/semantic-search-http`. Check that this file exists and answers `--version`; if not, STOP and surface the install error. Do not rely on `command -v` here: an older install can come first on `PATH`.
 
 #### 2b: Present → check for updates
 
 If the binary is already installed, compare installed vs. latest:
 
 ```bash
-# Installed version (from uv)
-INSTALLED=$(uv tool list 2>/dev/null | awk '/^semantic-search v/ {print $2}')
+# Installed version
+INSTALLED=$(semantic-search-http --version | awk '{print $2}')
 
 # Latest GitHub release tag (best-effort, skip if API unreachable)
 LATEST=$(curl -fsS --max-time 5 https://api.github.com/repos/bborbe/semantic-search/releases/latest 2>/dev/null | jq -r '.tag_name // empty')
@@ -97,11 +103,11 @@ If `LATEST` is non-empty and `INSTALLED != LATEST`, ask (single yes/no):
 
 > `semantic-search` is at `<INSTALLED>`, latest is `<LATEST>`. Upgrade now?
 
-If yes, run:
+If yes, first check where the binary comes from (`ls -l "$(command -v semantic-search-http)"` shows the path, and the target if it is a link):
 
-```bash
-uv tool upgrade semantic-search
-```
+- **`uv/tools`**: this is the old Python version, which gets no more releases. Install the current one as in 2a and use the full path from there in Step 3. The old programs in `~/.local/bin` can come first on `PATH` and hide the new ones, so once the service runs, suggest `uv tool uninstall semantic-search` and check that `command -v semantic-search` names the new one.
+- **`Caskroom`** (Homebrew): `brew update && brew upgrade bborbe/tap/semantic-search`
+- **`.cargo/bin`**: `cargo install --locked --git https://github.com/bborbe/semantic-search --tag "$LATEST"`
 
 Then restart any running services so they pick up the new binary:
 
@@ -161,7 +167,7 @@ Reference: `docs/systemd-user-service.md`.
 3. Probe port: `ss -ltnp | grep <port>` — if occupied, ask for alternative.
 4. Render unit from the template in `docs/systemd-user-service.md`, substituting:
    - `Description` includes label
-   - Binary path (use `%h/.local/bin/semantic-search-http` if installed via `uv tool install`)
+   - Binary path (use `%h/.cargo/bin/semantic-search-http` if installed with `cargo install`)
    - `CONTENT_PATH` (use `%h` for home dir where appropriate)
    - Port
 5. Show the rendered unit file and ask for confirmation before writing.
@@ -221,7 +227,7 @@ Restart Claude Code to pick up the new MCP server.
 
 ## Failure Modes
 
-- **Binary install failed** → surface `uv` error, suggest `uv self update` or manual `pip install`
+- **Binary install failed** → surface the `brew` or `cargo` error
 - **Port in use by non-semantic-search process** → list owner from `lsof`/`ss`, ask for alternative port
 - **Health check times out** → check service logs (`/tmp/<label>.log` on macOS, `journalctl --user -u <unit>` on Linux)
 - **MCP registration fails** → show the JSON snippet for manual paste

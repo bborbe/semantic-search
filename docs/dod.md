@@ -1,33 +1,10 @@
 # Definition of Done
 
-## Code Quality
-
-- [ ] All functions have docstrings
-- [ ] No `print()` in library code (use `logging`)
-- [ ] Type hints on all function signatures
-- [ ] No broad exception catches (`except Exception`)
-
-## Testing
-
-- [ ] `make test` passes (all tests green)
-- [ ] New/changed code has test coverage
-
-## Type Safety
-
-- [ ] `make typecheck` passes (mypy strict, 0 errors)
-- [ ] No new `type: ignore` without justification comment
-
-## Linting
-
-- [ ] `make lint` passes (ruff, 0 errors)
-- [ ] `make format` produces no changes
-
-## Build
-
-- [ ] `make precommit` passes end-to-end
-- [ ] No new dependencies without justification
-
-## Documentation
-
-- [ ] CHANGELOG.md updated if user-facing change
-- [ ] README.md updated if API/usage changed
+- [ ] `make precommit` passes: format, clippy without warnings, all tests
+- [ ] New or changed behaviour has a test; what clients see over HTTP or MCP is covered in `tests/server.rs`
+- [ ] No `unwrap` or `expect` on input, files or the network, and no `unsafe` without a `SAFETY` comment
+- [ ] Errors carry context (`anyhow::Context`) and are logged, not swallowed
+- [ ] Public items have doc comments
+- [ ] No new dependency without a reason
+- [ ] `docs/design/behaviour.md` is updated if behaviour changes, `README.md` if usage changes
+- [ ] `CHANGELOG.md` has a bullet under `## Unreleased` for a change users notice

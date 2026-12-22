@@ -1,28 +1,6 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-*.egg
-
-# Virtual environments
-.venv/
-venv/
-ENV/
+# Build output
+/target
+/dist/
 
 # IDE
 .idea/
@@ -47,4 +25,3 @@ ENV/
 /specs/log
 /prompts/in-progress/*.lock
 /specs/in-progress/*.lock
-src/semantic_search/_version.py

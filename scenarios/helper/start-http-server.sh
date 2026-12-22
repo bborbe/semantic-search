@@ -46,10 +46,11 @@ SCOPE_MAP=$(mktemp -t scenario-scopes.XXXXXX.yaml)
   tr ',' '\n' <<< "$CONTENT_PATH" | sed 's/^[[:space:]]*/    - /'
 } > "$SCOPE_MAP"
 
-# uv run is what scenarios use against the current source tree; do not switch to
-# the installed binary here.
+# The build of the current source tree, unless BINARIES names another folder; do
+# not fall back to the installed binary here.
+BINARIES=${BINARIES:-$(cd "$(dirname "$0")/../.." && pwd)/target/release}
 CONTENT_PATH="$CONTENT_PATH" SEMANTIC_SCOPE_MAP="$SCOPE_MAP" \
-  uv run semantic-search-http --port "$PORT" \
+  "$BINARIES/semantic-search-http" --port "$PORT" \
   > "$LOG_FILE" 2>&1 &
 PID=$!
 
@@ -57,7 +58,8 @@ PID=$!
 # is not enough, because /health answers 200 with "ready": false while the initial
 # index build is still in flight. /health stays scopeless, so this needs no scope.
 for _ in $(seq 1 "$READY_TIMEOUT"); do
-  if curl -fsS "http://127.0.0.1:$PORT/health" 2>/dev/null | grep -q '"ready": *true'; then
+  health=$(curl -fsS "http://127.0.0.1:$PORT/health" 2>/dev/null || true)
+  if grep -q '"ready": *true' <<<"$health"; then
     echo "$PID"
     exit 0
   fi

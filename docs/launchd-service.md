@@ -4,7 +4,7 @@ Use this setup when you want `semantic-search-http` running continuously so ever
 
 ## Why use a launchd service?
 
-`semantic-search-http` is intended to run continuously. Each stdio MCP client otherwise loads its own copy of torch + sentence-transformers (~400 MB–1 GB RSS). A launchd user agent gives you:
+`semantic-search-http` is intended to run continuously. Each stdio MCP client otherwise loads its own copy of the model and the index. A launchd user agent gives you:
 
 - automatic startup after login
 - automatic restart if the process exits
@@ -13,19 +13,16 @@ Use this setup when you want `semantic-search-http` running continuously so ever
 
 ## Prerequisites
 
-Install the tool first. On macOS use CPU-only — Apple GPU (MPS) is still auto-detected via PyTorch's built-in MPS backend; "CPU-only" just strips the unused 5GB of CUDA (Linux/NVIDIA) binaries:
+Install the tool first:
 
 ```bash
-uv tool install --index https://download.pytorch.org/whl/cpu \
-  git+https://github.com/bborbe/semantic-search
+brew install bborbe/tap/semantic-search
 ```
-
-(CUDA install — `uv tool install git+https://github.com/bborbe/semantic-search` — only applies to Linux with a dedicated NVIDIA GPU, never macOS.)
 
 Or upgrade an existing install:
 
 ```bash
-uv tool upgrade semantic-search
+brew upgrade bborbe/tap/semantic-search
 ```
 
 Verify the binary exists and note the path:
@@ -36,8 +33,8 @@ command -v semantic-search-http
 
 Typical locations:
 
-- `~/.local/bin/semantic-search-http` (uv tool install)
-- `/opt/homebrew/bin/semantic-search-http`
+- `/opt/homebrew/bin/semantic-search-http` (Homebrew)
+- `~/.cargo/bin/semantic-search-http` (`cargo install`)
 
 ## 1. Create a launch agent
 
@@ -52,7 +49,7 @@ Create `~/Library/LaunchAgents/com.github.bborbe.semantic-search-http.plist`:
     <string>com.github.bborbe.semantic-search-http</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/YOUR_USER/.local/bin/semantic-search-http</string>
+        <string>/opt/homebrew/bin/semantic-search-http</string>
         <string>--host</string>
         <string>127.0.0.1</string>
         <string>--port</string>
@@ -141,7 +138,7 @@ Check logs:
 tail -f /tmp/semantic-search-http.log
 ```
 
-First run downloads the embedding model (~90 MB) and builds the index. Subsequent runs are near-instant.
+First run downloads the embedding model (~90 MB) and builds the index. Later starts load the saved index and only read what changed.
 
 ## 4. Point Claude Code at the service
 
@@ -163,7 +160,7 @@ All Claude Code sessions now share the one warm indexer.
 ## 5. Upgrade flow
 
 ```bash
-uv tool upgrade semantic-search
+brew upgrade bborbe/tap/semantic-search
 launchctl unload ~/Library/LaunchAgents/com.github.bborbe.semantic-search-http.plist
 launchctl load ~/Library/LaunchAgents/com.github.bborbe.semantic-search-http.plist
 ```
@@ -257,7 +254,7 @@ First run is downloading the model or building the index. Watch the log:
 tail -f /tmp/semantic-search-http.log
 ```
 
-Typical first-run time: 5–30 seconds depending on vault size.
+A build takes about 20 seconds per 1,000 notes on an Apple GPU, and several times longer on a CPU.
 
 ### Port 8321 already in use
 

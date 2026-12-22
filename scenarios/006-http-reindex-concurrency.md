@@ -8,7 +8,7 @@ Validates over a real socket that `GET /reindex` routes through the compaction g
 
 ## Setup
 - [ ] Working tree is the repo under change (`cd ~/Documents/workspaces/semantic-search`)
-- [ ] `uv sync` has been run; `uv run semantic-search-http --help` works
+- [ ] `make build` has been run; `target/release/semantic-search-http --version` works
 - [ ] Port `18324` is free: `lsof -i :18324` returns nothing
 - [ ] `curl` and `jq` are on PATH
 - [ ] Create a large corpus so the manual rebuild stays in flight long enough to observe mid-flight (1500 files ≈ multiple seconds of embedding):
