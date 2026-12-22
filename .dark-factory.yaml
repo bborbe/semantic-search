@@ -5,6 +5,3 @@ preflightInterval: "8h"
 testCommand: "make test"
 validationPrompt: docs/dod.md
 workflow: direct
-extraMounts:
-  - src: ~/.cache/uv
-    dst: /home/node/.cache/uv

@@ -6,4 +6,4 @@
 prompts/
 specs/
 # generated lock file
-rust/Cargo.lock
+Cargo.lock

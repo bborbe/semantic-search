@@ -11,7 +11,8 @@ Supports two server transports:
 
 ## Features
 
-- Semantic search using sentence-transformers
+- Semantic search with the all-MiniLM-L6-v2 sentence embedding model, on the Apple GPU or the CPU
+- Three small programs, no runtime to install
 - Duplicate/similar note detection
 - Auto-updating index with file watcher
 - Multi-directory support
@@ -19,52 +20,41 @@ Supports two server transports:
 
 ## Install
 
-**CPU-only install** — recommended for **macOS** (any Mac, Apple Silicon or Intel) and **Linux/Windows without an NVIDIA GPU**. Saves ~5GB of CUDA binaries. On macOS, Apple GPU (MPS) is still auto-detected and used via PyTorch's built-in MPS backend — the "CPU" label refers only to the absence of CUDA, not to the compute device at runtime.
-
-```bash
-uv tool install --index https://download.pytorch.org/whl/cpu \
-  git+https://github.com/bborbe/semantic-search
-```
-
-**CUDA install** — only for **Linux/Windows with a dedicated NVIDIA GPU**. Not applicable to macOS (NVIDIA CUDA is not supported on Mac).
-
-```bash
-uv tool install git+https://github.com/bborbe/semantic-search
-```
-
-### Rust port (preview)
-
-`rust/` holds a port of all three binaries with the same commands, endpoints and MCP tools, without Python or PyTorch. The Python version is still the reference; [docs/design/rust-port-contract.md](docs/design/rust-port-contract.md) lists what is the same and what differs. On a Mac with Apple silicon:
+On a Mac with Apple silicon:
 
 ```bash
 brew install bborbe/tap/semantic-search
 ```
 
-Elsewhere, with a [Rust toolchain](https://rustup.rs):
+On Linux, or to build it yourself, with a [Rust toolchain](https://rustup.rs):
 
 ```bash
-cargo install --locked --git https://github.com/bborbe/semantic-search --tag vX.Y.Z --root ~/.local/share/semantic-search-rust
+cargo install --locked --git https://github.com/bborbe/semantic-search --tag vX.Y.Z
 ```
 
-The binaries have the same names as the Python ones. If both are installed, `PATH` decides which one runs, so give services the full path. The port keeps its own index cache, so both can run side by side on different ports. On macOS it uses the Apple GPU, elsewhere the CPU.
+macOS uses the Apple GPU, other systems the CPU. On ARM Linux, a debug build (`cargo test`) needs `RUSTFLAGS="-C target-feature=+fp16"`; a release build does not.
+
+**Coming from the Python version** (up to v0.26.0): commands, endpoints, MCP tools and configuration are the same. Remove the old programs with `uv tool uninstall semantic-search`, and update the program path in your launchd or systemd file. The index is built once anew.
 
 ## Upgrade
 
 ```bash
-uv tool upgrade semantic-search
+brew upgrade bborbe/tap/semantic-search
 ```
+
+Restart the service afterwards; the old process keeps running until then.
 
 ## Server Modes
 
 ### stdio MCP (per-session Claude Code)
 
-Spawns one process per Claude Code session. Simple, but each session loads its own ~400 MB–1 GB model copy.
+Spawns one process per Claude Code session. Simple, but each session loads its own copy of the model and the index.
 
 ```bash
 claude mcp add -s project semantic-search \
   --env CONTENT_PATH=/path/to/vault \
   -- \
-  uvx --from git+https://github.com/bborbe/semantic-search semantic-search-mcp serve
+  semantic-search-mcp serve
 ```
 
 **Tools available:**
@@ -236,8 +226,11 @@ CONTENT_PATH=/path/to/vault semantic-search duplicates path/to/note.md
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `CONTENT_PATH` | Directory to index (comma-separated for multiple) | `./content` |
+| `CONTENT_PATH` | Directory to index (comma-separated for multiple); not used by the HTTP server | `./content` |
+| `SEMANTIC_SCOPE_MAP` | Scope map of the HTTP server | `~/.config/semantic-search/config.yaml` |
 | `LOG_LEVEL` | Logging level (DEBUG, INFO, WARNING, ERROR) | `INFO` |
+| `LOG_FILE` | Log to this file, rotated at 50 MB with 3 backups | stderr |
+| `SEMANTIC_SEARCH_DEVICE` | `cpu` or `metal` | the GPU if there is one |
 
 ### Multiple Directories
 
@@ -253,17 +246,17 @@ All directories are indexed together and searched as one unified index.
 
 Place a `.semanticignore` file at the root of any vault to exclude paths from indexing. Each vault uses its own rules independently; a missing `.semanticignore` means "index everything" (no change for existing vaults).
 
-**Syntax** — gitignore-style patterns powered by the `pathspec` library's `gitwildmatch` dialect. The full gitignore rule set applies:
+**Syntax** — gitignore-style patterns; the last line that matches a file decides:
 - Patterns are matched relative to the vault root.
 - Trailing `/` matches directories (and everything inside them): `archive/`
 - `**` matches across directory boundaries: `**/draft.md`
 - Leading `/` anchors a pattern to the vault root: `/scratch.md`
-- `!` negates a pattern (re-includes a previously excluded path): `!archive/keep.md`
+- `*` stays within one folder: `docs/*` covers the files in `docs`, but not those in `docs/old`; use `docs/` for everything
+- `!` negates a pattern (re-includes a previously excluded path, even below an excluded folder): `!archive/keep.md`
 
 **Behaviour** — matching paths are excluded from:
-- Full index rebuilds (`rebuild_index`)
-- Single-file add/update events (`add_file_to_index`)
-- File-watcher `created`/`modified`/`moved` events
+- Full index builds
+- Updates when files are created, changed or moved
 
 The `.semanticignore` file itself is never indexed.
 
@@ -287,7 +280,7 @@ archive/
 
 ## How It Works
 
-First run downloads a small embedding model (~90MB) and indexes your markdown files (<1s for typical vaults). The index auto-updates when files change via filesystem watcher.
+First run downloads a small embedding model (~90MB) and indexes your markdown files (roughly 50 notes per second on an Apple GPU). The index auto-updates when files change via filesystem watcher.
 
 ### Indexed Content
 
@@ -310,18 +303,17 @@ Each markdown file is indexed with weighted components:
 git clone https://github.com/bborbe/semantic-search
 cd semantic-search
 
-# Install dev dependencies
-make install
+# Format, lint and test
+make precommit
 
-# Run checks
-make check
+# Build the programs into target/release
+make build
 
-# Run tests
-make test
-
-# Format, lint and test the Rust port
-make rust-precommit
+# Walk the scenarios with the real model
+make scenarios
 ```
+
+[docs/design/behaviour.md](docs/design/behaviour.md) describes in detail how notes are read, embedded, searched and saved.
 
 ## License
 

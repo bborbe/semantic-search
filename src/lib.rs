@@ -1,7 +1,6 @@
 //! Semantic search over markdown files.
 //!
-//! A port of the Python service in `src/semantic_search/`; the behaviour both
-//! share is written down in `docs/design/rust-port-contract.md`.
+//! What it does in detail is written down in `docs/design/behaviour.md`.
 
 pub mod cli;
 pub mod embed;

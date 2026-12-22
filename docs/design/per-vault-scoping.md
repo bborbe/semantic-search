@@ -1,5 +1,7 @@
 # Per-vault scoping
 
+> Written for the Python version, which ended with v0.26.0. The contract (scope names, `?scope=`, fail-closed errors, the scope map) is unchanged; notes about FastMCP, context variables and `src/semantic_search/` describe the old implementation.
+
 Reference for the scope contract introduced by spec `004-per-vault-scoping`. The
 spec is the behavioral contract; this document is the implementation context — the
 parameter names, the artifact shapes, and the measured facts behind the design.
@@ -67,8 +69,8 @@ scopes:
     - /Users/bborbe/Documents/Obsidian/StarCitizen
 ```
 
-`src/semantic_search/scopes.py` owns `load_scope_map`, `validate_scope_map`,
-`resolve_scope`, and `ScopeMap.union_roots`. The map is validated at startup: a scope
+`src/scopes.rs` owns loading, validating and resolving the scope map, and the union of
+its roots. The map is validated at startup: a scope
 naming a root that is not present in the built index exits non-zero with a log line
 naming both the scope and the offending root.
 
@@ -169,11 +171,13 @@ them. A probe pins the semantics so it stays a decision rather than an accident.
 
 Only the HTTP daemons are being consolidated — that is the 10.3 GB — and stdio spawns a
 per-client process outside that footprint, so leaving both untouched is the minimum
-blast radius. The refusal tokens live in `http_server.py`; `server.py`'s tools read an
-already-resolved scope and never resolve or refuse one themselves, which keeps the
-shared module free of scope state.
+blast radius. The refusal tokens live in `src/scopes.rs`; the search code gets an already-resolved
+list of roots and never resolves or refuses a scope itself.
 
 ## The acceptance oracle
+
+This section records how the scopes were introduced in the Python version (September
+2026). The file names in it are from that version, whose source ends at tag v0.26.0.
 
 The migration is proved by a **two-axis equivalence test**, run against the deployed
 artifact and diffed against independently built indexes. The frozen fixture captured

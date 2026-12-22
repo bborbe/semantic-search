@@ -8,7 +8,7 @@ Validates that `semantic-search-http` binds a port, indexes a content directory,
 
 ## Setup
 - [ ] Working tree is the repo under change (`cd ~/Documents/workspaces/semantic-search`)
-- [ ] `uv sync` has been run; `uv run semantic-search-http --help` works
+- [ ] `make build` has been run; `target/release/semantic-search-http --version` works
 - [ ] Prepare a content directory: `CONTENT_DIR=$(scenarios/helper/setup-content-dir.sh)`
 - [ ] Port `18321` is free: `lsof -i :18321` returns nothing
 - [ ] `curl` and `jq` are on PATH

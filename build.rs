@@ -3,7 +3,7 @@
 
 use std::fs;
 
-const CHANGELOG: &str = "../CHANGELOG.md";
+const CHANGELOG: &str = "CHANGELOG.md";
 
 fn main() {
     println!("cargo:rerun-if-changed={CHANGELOG}");

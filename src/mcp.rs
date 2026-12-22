@@ -168,7 +168,7 @@ fn get_content(
     })
 }
 
-/// The tool list as the Python server publishes it.
+/// The tool list. Clients depend on the names, the defaults and the wrapping.
 fn tool_list() -> Value {
     let hit = json!({"type": "object", "additionalProperties": {"anyOf": [{"type": "string"}, {"type": "number"}]}});
     let hits = json!({"type": "array", "items": hit});
@@ -214,7 +214,7 @@ fn tool_list() -> Value {
     ]})
 }
 
-/// Turn an outcome into the result object the Python server sends.
+/// Turn an outcome into the result object of a tool call.
 fn result_json(outcome: Outcome) -> Value {
     match outcome {
         Err(message) => json!({"content": [{"type": "text", "text": message}], "isError": true}),

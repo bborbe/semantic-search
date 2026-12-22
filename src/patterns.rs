@@ -1,7 +1,7 @@
 //! The pattern language of `.semanticignore`.
 //!
-//! It is close to gitignore, but follows the Python service where the two
-//! differ: `docs/*` covers only the files directly in `docs`, and a file can be
+//! It is close to gitignore, with two differences that existing ignore files
+//! rely on: `docs/*` covers only the files directly in `docs`, and a file can be
 //! brought back even if its folder is excluded.
 
 use std::path::Path;
@@ -150,7 +150,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn matches_like_the_python_service() {
+    fn matches_files() {
         let cases = [
             ("*.md", "a/x.md", true),
             ("a", "b/a/x.md", true),

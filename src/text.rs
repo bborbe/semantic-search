@@ -76,7 +76,7 @@ fn strings(value: &Value) -> Vec<String> {
 
 /// Split a note into its metadata and its body.
 ///
-/// Metadata that is not a mapping is an error, as it is in the Python service.
+/// Metadata that is not a mapping is an error, so such a note is not indexed.
 fn split_frontmatter<'a>(path: &Path, content: &'a str) -> Result<(Value, &'a str)> {
     let none = Value::Map(vec![]);
     let Some(rest) = content.strip_prefix("---") else {

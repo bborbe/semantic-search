@@ -47,7 +47,7 @@ impl Root {
 
     /// Whether the rules exclude this file. Files outside the root never are.
     pub fn is_ignored(&self, file: &Path) -> bool {
-        // As in Python, the file is compared with the resolved root without
+        // The file is compared with the resolved root without
         // resolving the file itself, so rules do not apply below a root that
         // is configured through a symlink.
         let Ok(relative) = file.strip_prefix(&self.resolved) else {
@@ -109,7 +109,7 @@ pub fn is_present(path: &Path, root: &Path) -> bool {
 }
 
 /// Resolve symlinks and `..`. A path that does not exist keeps its missing
-/// part, like Python's `Path.resolve()`.
+/// part.
 pub fn resolve(path: &Path) -> PathBuf {
     if let Ok(resolved) = path.canonicalize() {
         return resolved;

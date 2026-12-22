@@ -8,7 +8,7 @@ Validates that `semantic-search-mcp serve` writes only JSON-RPC frames to stdout
 
 ## Setup
 - [ ] Working tree is the repo under change (`cd ~/Documents/workspaces/semantic-search`)
-- [ ] `uv sync` has been run; `uv run semantic-search-mcp --help` works
+- [ ] `make build` has been run; `target/release/semantic-search-mcp --version` works
 - [ ] Prepare a content directory: `CONTENT_DIR=$(scenarios/helper/setup-content-dir.sh)`
 
 ## Action

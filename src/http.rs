@@ -89,7 +89,7 @@ fn router(app: App) -> Router {
     let mut sessions = LocalSessionManager::default();
     sessions.session_config.keep_alive = Some(MCP_SESSION_IDLE);
     let source = Source::Http(app.service.clone(), app.scopes.clone());
-    // The Python server accepts any host name, and remote clients rely on it.
+    // Any host name is accepted, because remote clients rely on it.
     let config = StreamableHttpServerConfig::default().disable_allowed_hosts();
     let mcp = StreamableHttpService::new(
         move || Ok(Tools(source.clone())),
