@@ -132,7 +132,7 @@ Use AskUserQuestion to collect (in one batch):
 
 1. **Instance label** (default empty) — used as plist/unit suffix. Empty → `com.github.bborbe.semantic-search-http`. Set to e.g. `personal` → `com.github.bborbe.semantic-search-http-personal`. Required when adding a second instance.
 2. **Port** (default computed above) — confirm or change.
-3. **CONTENT_PATH** — comma-separated absolute paths. Default suggestions if `~/Documents/Obsidian/` exists.
+3. **CONTENT_PATH** — comma-separated absolute paths. Default suggestions if `~/vaults/` exists.
 
 Validate each directory exists. List missing ones and ask for correction.
 
