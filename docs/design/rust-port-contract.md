@@ -70,5 +70,6 @@ Details that are easy to get wrong:
 | stdio server | loads the model and index on the first tool call | the same |
 | `--version` | version of the installed package | top version of `CHANGELOG.md` at build time; `+unreleased` is added while that is `## Unreleased` |
 | Text of MCP answers to invalid arguments | Pydantic's validation text | a short sentence; both are tool errors (`isError`) |
+| Extreme frontmatter | read, as long as memory and recursion allow | nesting beyond 100 levels, or aliases that repeat more than 100,000 values, count as invalid: the note is indexed without metadata |
 | Log line wording | — | free, except `Manual reindex requested` and the routes at startup, which the scenarios look for; the same `LOG_LEVEL`, the same `LOG_FILE` rotation (50 MB, 3 backups) and no log output on stdout |
 | Scores | — | within 0.0001 |

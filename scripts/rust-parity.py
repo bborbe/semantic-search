@@ -52,9 +52,13 @@ def main() -> int:
         start = time.monotonic()
         code, _ = run(tool, home, notes, ["search", "warm up"])
         print(f"build rc={code} seconds={time.monotonic() - start:.1f} tool={tool}", flush=True)
+        if code != 0:
+            raise SystemExit("the index could not be built")
 
     queries = [q for q in Path(queries_file).read_text().splitlines() if q.strip()]
     files = sorted(str(p) for p in Path(notes).rglob("*.md"))
+    if not files or not queries:
+        raise SystemExit("there are no notes or no queries to compare")
     sample = files[:: max(1, len(files) // 10)][:10]
     cases: list[tuple[str | None, list[str]]] = [
         *((notes, ["search", "-n", "10", *q.split()]) for q in queries),

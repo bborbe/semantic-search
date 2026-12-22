@@ -47,6 +47,8 @@ def main() -> int:
     ).stdout  # fmt: skip
     rust = dict(reversed(line.split("\t", 1)) for line in out.splitlines())
     python = python_digests(roots)
+    if not python:
+        raise SystemExit("there are no notes to compare")
     only_rust, only_python = rust.keys() - python.keys(), python.keys() - rust.keys()
     differ = [p for p in rust.keys() & python.keys() if rust[p] != python[p]]
     errors = sum(d == "error" for d in python.values())

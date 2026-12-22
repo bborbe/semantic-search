@@ -195,10 +195,27 @@ TAG=$(git describe --tags --abbrev=0)
 gh release create "$TAG" \
   --target master \
   --title "$TAG" \
-  --notes "$(awk "/^## $TAG/,/^## v/" CHANGELOG.md | head -n -1)"
+  --notes "$(awk -v tag="## $TAG" '$0 == tag {f=1; next} /^## v/ {f=0} f' CHANGELOG.md)"
 ```
 
 Verify on github.com → Releases tab. The Release object can be edited (notes, draft state) without retagging.
+
+### Publishing also ships the Rust port to Homebrew
+
+`.github/workflows/release.yml` runs when a Release is **published**; a tag alone never reaches Homebrew, and neither does a draft. It builds the three Rust binaries on macOS (Apple silicon), attaches them to the Release, and pushes the cask `semantic-search` to `bborbe/homebrew-tap`. That push needs the repository secret `HOMEBREW_TAP_TOKEN`. The binaries take their version from the top entry of `CHANGELOG.md`, so publish only a commit whose top entry is the tag.
+
+Before publishing, walk the scenarios with the Rust binaries too: `make rust-build && scripts/rust-scenarios.sh rust/target/release`.
+
+Afterwards:
+
+```bash
+gh run list -R bborbe/semantic-search --workflow=release.yml --limit 1   # success
+gh release view "$TAG" -R bborbe/semantic-search --json assets --jq '.assets[].name'
+brew update && brew install bborbe/tap/semantic-search
+/opt/homebrew/bin/semantic-search --version                              # must equal $TAG
+```
+
+A failed run can be repeated with `gh run rerun`. To try the build without publishing: `HOMEBREW_TAP_TOKEN=x goreleaser release --snapshot --clean`.
 
 ## Plugin release (manual)
 

@@ -105,7 +105,8 @@ def main() -> int:
     )
     failed = 0
     for case, x, y in zip(methods, a, b, strict=True):
-        if "validation error" in str(x) and y["result"]["isError"]:
+        refused = "result" in x and x["result"].get("isError")
+        if refused and "validation error" in str(x) and y["result"].get("isError"):
             continue  # The wording for invalid arguments is allowed to differ.
         if not equal(normal(x), normal(y)):
             failed += 1

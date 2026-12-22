@@ -33,7 +33,11 @@ jobs:
         run: uv run pytest -v
 
   rust:
-    runs-on: ubuntu-latest
+    # The GPU code exists only on macOS.
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-26]
+    runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout repository

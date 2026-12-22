@@ -13,6 +13,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 - feat: add a Rust port of the CLI, the HTTP server and the stdio MCP server in `rust/` as a preview; the Python version stays the default
 - docs: describe the behaviour both versions share, and the allowed differences, in `docs/design/rust-port-contract.md`
 - ci: lint and test the Rust port
+- feat: publish the Rust port to Homebrew (`brew install bborbe/tap/semantic-search`, Apple silicon) when a GitHub Release is published
 
 ## v0.25.0
 

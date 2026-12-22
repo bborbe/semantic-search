@@ -1,7 +1,7 @@
 //! Following file changes and applying them to the index.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -76,8 +76,10 @@ fn follow(index: &Index, events: &Receiver<notify::Result<Event>>) {
 
 /// The incremental path leaves out hidden files and folders.
 fn is_hidden(path: &Path) -> bool {
-    path.components()
-        .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+    // Only names count: the first part of `./content/note.md` hides nothing.
+    path.components().any(
+        |part| matches!(part, Component::Normal(name) if name.to_string_lossy().starts_with('.')),
+    )
 }
 
 impl Batch {
@@ -136,5 +138,20 @@ impl Batch {
             index.refresh_logged(path);
         }
         !postponed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_names_with_a_dot_are_hidden() {
+        for path in ["./content/a.md", "../notes/a.md", "/notes/a.b/c.md"] {
+            assert!(!is_hidden(Path::new(path)), "{path}");
+        }
+        for path in ["/notes/.git/a.md", "./content/.a.md"] {
+            assert!(is_hidden(Path::new(path)), "{path}");
+        }
     }
 }

@@ -47,6 +47,7 @@ class Server:
             "SEMANTIC_SCOPE_MAP": str(work / f"scopes-{name}.yaml"),
         }  # fmt: skip
         self.log = (work / f"{name}.log").open("w")
+        self.home = home
         self.sessions: dict[str, str] = {}
         self.start()
 
@@ -101,11 +102,16 @@ class Server:
             time.sleep(0.2)
         return time.monotonic() - start
 
-    def has(self, words: str, name: str) -> bool:
-        """Whether a note is the best hit for some words."""
-        query = urllib.parse.urlencode({"q": words, "scope": "all", "top_k": 1})
+    def has(self, words: str, name: str, top_k: int = 1) -> bool:
+        """Whether a note is among the best hits for some words."""
+        query = urllib.parse.urlencode({"q": words, "scope": "all", "top_k": top_k})
         results = json.loads(self.http(f"/search?{query}")[2])["results"]
-        return bool(results) and results[0]["path"].endswith(name)
+        return any(result["path"].endswith(name) for result in results)
+
+    def saved(self, name: str) -> bool:
+        """Whether a saved index file lists a note."""
+        files = [p for p in self.home.rglob("semantic-search/**/*") if p.is_file()]
+        return any(name.encode() in p.read_bytes() for p in files)
 
 
 def normal(value: Any, server: Server) -> Any:
@@ -233,7 +239,8 @@ def changes_are_followed(server: Server) -> dict[str, bool]:
     time.sleep(3)
     (root / "hidden.md").write_text("glacier crevasse icefall")
     (root / "shown.md").write_text("glacier crevasse icefall")
-    result["ignore"] = soon(lambda: server.has("glacier crevasse icefall", "shown.md"))
+    shown = soon(lambda: server.has("glacier crevasse icefall", "shown.md"))
+    result["ignore"] = shown and not server.has("glacier crevasse icefall", "hidden.md", 5)
     return result
 
 
@@ -244,11 +251,12 @@ def survives_restart(server: Server) -> dict[str, bool]:
     start = time.monotonic()
     server.process.send_signal(signal.SIGTERM)
     code = server.process.wait(60)
+    saved = server.saved("late.md")
     took = time.monotonic() - start
     server.start()
     server.wait_ready()
     kept = server.has("pyramid pharaoh sphinx", "late.md")
-    return {"exit_0": code == 0, "within_5s": took < 5, "kept": kept}
+    return {"exit_0": code == 0, "within_5s": took < 5, "saved": saved, "kept": kept}
 
 
 def main() -> int:
