@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use walkdir::WalkDir;
 
+use crate::patterns::Patterns;
 use crate::text::is_space;
 
 pub const IGNORE_FILE: &str = ".semanticignore";
@@ -16,7 +16,7 @@ const MAX_IGNORE_FILE_SIZE: u64 = 1024 * 1024;
 pub struct Root {
     path: PathBuf,
     resolved: PathBuf,
-    rules: Gitignore,
+    rules: Patterns,
 }
 
 impl Root {
@@ -53,11 +53,7 @@ impl Root {
         let Ok(relative) = file.strip_prefix(&self.resolved) else {
             return false;
         };
-        relative == Path::new(IGNORE_FILE)
-            || self
-                .rules
-                .matched_path_or_any_parents(relative, false)
-                .is_ignore()
+        relative == Path::new(IGNORE_FILE) || self.rules.ignore(relative)
     }
 
     /// All notes below this root that belong to the index.
@@ -85,6 +81,32 @@ fn is_note(path: &Path) -> bool {
     name.ends_with(".md") && !path.to_string_lossy().contains(".semantic-search")
 }
 
+/// Whether a file exists under exactly this name. On a file system that ignores
+/// case, `Note.md` still opens after it was renamed to `note.md`.
+pub fn is_present(path: &Path) -> bool {
+    if !path.exists() {
+        return false;
+    }
+    if !cfg!(target_os = "macos") {
+        return true;
+    }
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return true;
+    };
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return true;
+    };
+    let lower = name.to_string_lossy().to_lowercase();
+    let mut renamed = false;
+    for entry in entries.flatten() {
+        if entry.file_name() == name {
+            return true;
+        }
+        renamed |= entry.file_name().to_string_lossy().to_lowercase() == lower;
+    }
+    !renamed
+}
+
 /// Resolve symlinks and `..`. A path that does not exist keeps its missing
 /// part, like Python's `Path.resolve()`.
 pub fn resolve(path: &Path) -> PathBuf {
@@ -110,20 +132,20 @@ pub fn resolve(path: &Path) -> PathBuf {
     resolved
 }
 
-fn load_rules(root: &Path) -> Gitignore {
+fn load_rules(root: &Path) -> Patterns {
     match read_rules(root) {
         Ok(rules) => rules,
         Err(e) => {
             log::error!("Ignoring no files below {}: {e:#}", root.display());
-            Gitignore::empty()
+            Patterns::default()
         }
     }
 }
 
-fn read_rules(root: &Path) -> Result<Gitignore> {
+fn read_rules(root: &Path) -> Result<Patterns> {
     let file = root.join(IGNORE_FILE);
     if !file.exists() {
-        return Ok(Gitignore::empty());
+        return Ok(Patterns::default());
     }
     let size = file
         .metadata()
@@ -136,22 +158,21 @@ fn read_rules(root: &Path) -> Result<Gitignore> {
     );
     let bytes = std::fs::read(&file).context("cannot read the ignore file")?;
 
-    // Paths are matched relative to the root, so the matcher needs no prefix.
-    let mut builder = GitignoreBuilder::new("");
+    let mut rules = Patterns::default();
     for (number, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
         let line = line.trim_matches(is_space);
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if let Err(e) = builder.add_line(None, line) {
+        if let Err(e) = rules.add(line) {
             log::error!(
-                "Skipping malformed pattern on line {} of {}: {e}",
+                "Skipping malformed pattern on line {} of {}: {e:#}",
                 number + 1,
                 file.display()
             );
         }
     }
-    builder.build().context("cannot compile the ignore rules")
+    Ok(rules)
 }
 
 #[cfg(test)]
@@ -197,6 +218,15 @@ mod tests {
             "# comment\nold/\n**/draft.md\n/top.md\nk/*\n!k/2.md\n",
         );
         assert_eq!(names(&root), [".h/c.md", "a.md", "k/2.md", "s/top.md"]);
+    }
+
+    #[test]
+    fn the_last_matching_line_decides() {
+        let files = &["archive/README.md", "archive/a.md", "README.md"];
+        let (_dir, root) = tree(files, "!README.md\narchive/\n");
+        assert_eq!(names(&root), ["README.md"]);
+        let (_dir, root) = tree(files, "archive/\n!README.md\n");
+        assert_eq!(names(&root), ["README.md", "archive/README.md"]);
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod http;
 pub mod index;
 pub mod logging;
 pub mod mcp;
+pub mod patterns;
 pub mod pyyaml;
 pub mod scopes;
 pub mod service;

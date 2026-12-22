@@ -22,7 +22,7 @@ pub enum Source {
     /// Served over HTTP; the scope comes from the request URL.
     Http(Service, Arc<ScopeMap>),
     /// Served over stdio; loaded by the first call, without scopes.
-    Stdio(Service, Arc<Vec<PathBuf>>, Arc<std::sync::Once>),
+    Stdio(Service, Arc<Vec<PathBuf>>),
 }
 
 #[derive(Clone)]
@@ -50,8 +50,8 @@ impl Tools {
                     .map_err(|e| failed(e.token().into()))?;
                 (service, Some(roots))
             }
-            Source::Stdio(service, roots, once) => {
-                once.call_once(|| service.load(roots));
+            Source::Stdio(service, roots) => {
+                service.load(roots);
                 (service, None)
             }
         };
@@ -73,22 +73,37 @@ fn text<'a>(args: &'a Map<String, Value>, name: &str) -> Result<&'a str, String>
         .ok_or_else(|| invalid(name, "must be a string and is required"))
 }
 
-/// An integer; clients also send numbers as text.
+/// An integer. Like Pydantic, this accepts whole numbers in other forms.
 fn integer(args: &Map<String, Value>, name: &str, default: i64) -> Result<i64, String> {
     let number = match args.get(name) {
         None => Some(default),
-        Some(Value::String(text)) => text.trim().parse().ok(),
-        Some(value) => value.as_i64(),
+        Some(Value::String(text)) => {
+            let text = text.trim();
+            text.parse().ok().or_else(|| whole(text.parse().ok()))
+        }
+        Some(value) => value.as_i64().or_else(|| whole(value.as_f64())),
     };
     number.ok_or_else(|| invalid(name, "must be an integer"))
 }
 
+fn whole(number: Option<f64>) -> Option<i64> {
+    number
+        .filter(|n| n.fract() == 0.0 && n.abs() < 1e15)
+        .map(|n| n as i64)
+}
+
+/// A truth value, in every form that Pydantic accepts.
 fn boolean(args: &Map<String, Value>, name: &str) -> Result<bool, String> {
     match args.get(name) {
         None => Ok(false),
         Some(Value::Bool(value)) => Ok(*value),
-        Some(Value::String(text)) if text.eq_ignore_ascii_case("true") => Ok(true),
-        Some(Value::String(text)) if text.eq_ignore_ascii_case("false") => Ok(false),
+        Some(Value::Number(n)) if n.as_f64() == Some(1.0) => Ok(true),
+        Some(Value::Number(n)) if n.as_f64() == Some(0.0) => Ok(false),
+        Some(Value::String(text)) => match text.to_ascii_lowercase().as_str() {
+            "true" | "t" | "yes" | "y" | "on" | "1" => Ok(true),
+            "false" | "f" | "no" | "n" | "off" | "0" => Ok(false),
+            _ => Err(invalid(name, "must be true or false")),
+        },
         Some(_) => Err(invalid(name, "must be true or false")),
     }
 }

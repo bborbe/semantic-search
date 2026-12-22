@@ -27,7 +27,11 @@ fn run(args: &Args) -> Result<()> {
     let scopes = ScopeMap::load(&file)
         .and_then(|map| map.validate().map(|()| map))
         .context("Invalid scope map")?;
-    tokio::runtime::Runtime::new()?.block_on(http::serve(scopes, &args.host, args.port))
+    let runtime = tokio::runtime::Runtime::new()?;
+    let served = runtime.block_on(http::serve(scopes, &args.host, args.port));
+    // Do not wait for a build that is still running in a thread.
+    runtime.shutdown_background();
+    served
 }
 
 fn main() -> ExitCode {
@@ -44,6 +48,5 @@ fn main() -> ExitCode {
     if let Err(e) = &result {
         log::error!("{e:#}");
     }
-    // Leaves at once, even if an index build is still running in a thread.
     std::process::exit(i32::from(result.is_err()));
 }

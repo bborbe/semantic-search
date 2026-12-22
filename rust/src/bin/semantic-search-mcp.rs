@@ -28,11 +28,7 @@ async fn serve() -> Result<()> {
     let roots = std::env::var("CONTENT_PATH").unwrap_or_else(|_| "./content".into());
     log::info!("Starting the MCP server");
     let service = Service::default();
-    let source = Source::Stdio(
-        service.clone(),
-        Arc::new(cli::content_roots(&roots)),
-        Arc::default(),
-    );
+    let source = Source::Stdio(service.clone(), Arc::new(cli::content_roots(&roots)));
     let running = Tools(source)
         .serve(rmcp::transport::stdio())
         .await
@@ -65,7 +61,12 @@ fn main() -> ExitCode {
         }
         "serve" => tokio::runtime::Runtime::new()
             .context("cannot start the runtime")
-            .and_then(|runtime| runtime.block_on(serve()))
+            .and_then(|runtime| {
+                let served = runtime.block_on(serve());
+                // Do not wait for the thread that reads stdin, or for a build.
+                runtime.shutdown_background();
+                served
+            })
             .map(|()| 0),
         other => match cli::run(other, rest) {
             Some(result) => result,
@@ -79,6 +80,5 @@ fn main() -> ExitCode {
         log::error!("{e:#}");
         1
     });
-    // Reading stdin cannot be interrupted, so do not wait for that thread.
     std::process::exit(code);
 }

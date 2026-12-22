@@ -2,8 +2,9 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{bail, ensure, Context, Result};
 use md5::{Digest, Md5};
@@ -11,6 +12,8 @@ use md5::{Digest, Md5};
 const MAGIC: &[u8; 8] = b"SEMSRCH\n";
 const VERSION: u32 = 1;
 const CHECKSUM: usize = 16;
+/// Temporary files older than this were left behind by a killed process.
+const ABANDONED: Duration = Duration::from_secs(60 * 60);
 
 /// Paths with their vectors. Rows stay dense: a removed row is replaced by the
 /// last one, so there is nothing to compact.
@@ -94,13 +97,16 @@ impl Table {
         scored
     }
 
-    /// Write the table to a temporary file and rename it into place.
-    pub fn save(&self, file: &Path, model: &str) -> Result<()> {
+    /// Write the table to a temporary file and rename it into place. The file
+    /// gets `modified` as its modification time.
+    pub fn save(&self, file: &Path, model: &str, modified: SystemTime) -> Result<()> {
         let folder = file.parent().context("the index file has no folder")?;
         std::fs::create_dir_all(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
-        let temporary = file.with_extension("tmp");
-        let written = self.write(&temporary, model).and_then(|()| {
+        remove_abandoned(folder);
+        // Several processes may share an index file, but never a temporary one.
+        let temporary = file.with_extension(format!("{}.tmp", std::process::id()));
+        let written = self.write(&temporary, model, modified).and_then(|()| {
             std::fs::rename(&temporary, file).context("cannot replace the index file")
         });
         if written.is_err() {
@@ -110,7 +116,7 @@ impl Table {
         written.with_context(|| format!("cannot save {}", file.display()))
     }
 
-    fn write(&self, file: &Path, model: &str) -> Result<()> {
+    fn write(&self, file: &Path, model: &str, modified: SystemTime) -> Result<()> {
         use std::os::unix::ffi::OsStrExt;
         let mut out = Checked {
             inner: BufWriter::new(File::create(file)?),
@@ -130,24 +136,25 @@ impl Table {
         }
         let checksum = out.digest.finalize();
         out.inner.write_all(&checksum)?;
-        out.inner
-            .into_inner()
-            .map_err(|e| e.into_error())?
-            .sync_all()?;
+        let written = out.inner.into_inner().map_err(|e| e.into_error())?;
+        written.set_modified(modified)?;
+        written.sync_all()?;
         Ok(())
     }
 
     /// Read a table. Anything unexpected in the file is an error.
     pub fn load(file: &Path, model: &str, dimension: usize) -> Result<Self> {
-        use std::os::unix::ffi::OsStrExt;
-        let raw = std::fs::read(file).with_context(|| format!("cannot read {}", file.display()))?;
-        ensure!(raw.len() > CHECKSUM, "the index file is truncated");
-        let (body, checksum) = raw.split_at(raw.len() - CHECKSUM);
-        ensure!(
-            Md5::digest(body).as_slice() == checksum,
-            "the index file is damaged"
-        );
-        let mut input = Input(body);
+        use std::os::unix::ffi::OsStringExt;
+        let source = File::open(file).with_context(|| format!("cannot read {}", file.display()))?;
+        let size = usize::try_from(source.metadata()?.len())?;
+        // Read piece by piece, so the file is never in memory as a whole.
+        let mut input = Input {
+            inner: BufReader::new(source),
+            digest: Md5::new(),
+            left: size
+                .checked_sub(CHECKSUM)
+                .context("the index file is truncated")?,
+        };
         ensure!(
             input.take(MAGIC.len())? == MAGIC,
             "this is not an index file"
@@ -168,7 +175,7 @@ impl Table {
         let count = input.number()?;
         let mut table = Self::new(dimension);
         for row in 0..count {
-            let path = PathBuf::from(std::ffi::OsStr::from_bytes(input.bytes()?));
+            let path = PathBuf::from(std::ffi::OsString::from_vec(input.bytes()?));
             if table.rows.insert(path.clone(), row).is_some() {
                 bail!("the index lists {} twice", path.display());
             }
@@ -177,15 +184,38 @@ impl Table {
         let expected = count
             .checked_mul(dimension * 4)
             .context("the index is too large")?;
-        ensure!(input.0.len() == expected, "the index has the wrong size");
-        table.vectors = input
-            .0
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| f32::from_le_bytes(*b))
-            .collect();
+        ensure!(input.left == expected, "the index has the wrong size");
+        table.vectors.reserve_exact(count * dimension);
+        while input.left > 0 {
+            let raw = input.take(input.left.min(4096 * 4))?;
+            let numbers = raw.as_chunks::<4>().0.iter();
+            table
+                .vectors
+                .extend(numbers.map(|b| f32::from_le_bytes(*b)));
+        }
+        let mut checksum = [0; CHECKSUM];
+        input.inner.read_exact(&mut checksum)?;
+        ensure!(
+            input.digest.finalize().as_slice() == checksum,
+            "the index file is damaged"
+        );
         Ok(table)
+    }
+}
+
+/// Delete temporary files of processes that were killed while saving.
+fn remove_abandoned(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let created = entry.metadata().and_then(|m| m.created());
+        let old = created.is_ok_and(|t| t.elapsed().is_ok_and(|age| age > ABANDONED));
+        if old && entry.path().extension().is_some_and(|e| e == "tmp") {
+            if let Err(e) = std::fs::remove_file(entry.path()) {
+                log::warn!("Cannot remove {}: {e}", entry.path().display());
+            }
+        }
     }
 }
 
@@ -220,22 +250,29 @@ impl<W: Write> Checked<W> {
     }
 }
 
-struct Input<'a>(&'a [u8]);
+struct Input<R> {
+    inner: R,
+    digest: Md5,
+    /// Bytes that may still be read before the checksum.
+    left: usize,
+}
 
-impl<'a> Input<'a> {
-    fn take(&mut self, length: usize) -> Result<&'a [u8]> {
-        ensure!(length <= self.0.len(), "the index file is truncated");
-        let (head, tail) = self.0.split_at(length);
-        self.0 = tail;
-        Ok(head)
+impl<R: Read> Input<R> {
+    fn take(&mut self, length: usize) -> Result<Vec<u8>> {
+        ensure!(length <= self.left, "the index file is truncated");
+        let mut data = vec![0; length];
+        self.inner.read_exact(&mut data)?;
+        self.digest.update(&data);
+        self.left -= length;
+        Ok(data)
     }
 
     fn number(&mut self) -> Result<usize> {
-        let raw: [u8; 4] = self.take(4)?.try_into()?;
-        Ok(u32::from_le_bytes(raw) as usize)
+        let raw = self.take(4)?;
+        Ok(u32::from_le_bytes(raw.as_slice().try_into()?) as usize)
     }
 
-    fn bytes(&mut self) -> Result<&'a [u8]> {
+    fn bytes(&mut self) -> Result<Vec<u8>> {
         let length = self.number()?;
         self.take(length)
     }
@@ -278,7 +315,7 @@ mod tests {
     fn survives_a_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("x/index.bin");
-        table().save(&file, "m").unwrap();
+        table().save(&file, "m", SystemTime::now()).unwrap();
         assert_eq!(order(&Table::load(&file, "m", 2).unwrap()), ["a", "c", "b"]);
         assert!(Table::load(&file, "other", 2).is_err());
         assert!(Table::load(&file, "m", 3).is_err());
@@ -289,7 +326,7 @@ mod tests {
     fn refuses_damaged_files() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("index.bin");
-        table().save(&file, "m").unwrap();
+        table().save(&file, "m", SystemTime::now()).unwrap();
         let good = std::fs::read(&file).unwrap();
         for cut in [0, 5, 20, good.len() - 1] {
             std::fs::write(&file, &good[..cut]).unwrap();

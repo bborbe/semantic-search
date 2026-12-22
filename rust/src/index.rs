@@ -1,12 +1,14 @@
 //! The searchable index: building, updating, saving and querying.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{ensure, Context, Result};
 use md5::{Digest, Md5};
+use parking_lot::FairMutex;
 
 use crate::embed::{Embedder, MODEL};
 use crate::files::{self, resolve, Root, IGNORE_FILE};
@@ -19,7 +21,8 @@ pub const DUPLICATE_THRESHOLD: f64 = 0.85;
 /// saves. Whatever a crash loses is found again by `reconcile`.
 const SAVE_INTERVAL: Duration = Duration::from_secs(2 * 60 * 60);
 
-/// Changes this close before a save may not have been indexed yet.
+/// File events may arrive this late, so changes this close to the reference
+/// time are checked again.
 const RECONCILE_MARGIN: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,21 +53,48 @@ pub struct Excerpt {
     pub context_lines: i64,
 }
 
-#[derive(Default)]
 struct SaveState {
     pending: bool,
-    last: Option<Instant>,
+    last: Instant,
+    /// Every file change up to this time is in the index. Stored as the
+    /// modification time of the index file, where `reconcile` starts from.
+    applied: SystemTime,
+    /// While this is not zero, something is still catching up and the time
+    /// above must stay.
+    busy: usize,
 }
 
 pub struct Index {
     embedder: Arc<dyn Embedder>,
     roots: RwLock<Vec<Root>>,
     table: RwLock<Table>,
+    /// The number of notes, readable without waiting for the table.
+    count: AtomicUsize,
     file: PathBuf,
+    /// Held while the table changes, from reading a note to storing its vector,
+    /// and while it is saved. So changes cannot overtake each other, and no
+    /// writer waits for the table during a save, which would stop searches.
+    /// Locked before all others.
+    change: FairMutex<()>,
     save: Mutex<SaveState>,
-    /// While a rebuild runs: the paths that changed meanwhile, and whether
-    /// each one still exists.
-    rebuild: Mutex<Option<BTreeMap<PathBuf, bool>>>,
+    /// While a rebuild runs: the paths that changed meanwhile.
+    rebuild: Mutex<Option<BTreeSet<PathBuf>>>,
+}
+
+/// Marks the index as catching up until it is dropped.
+struct Busy<'a>(&'a Index);
+
+impl<'a> Busy<'a> {
+    fn new(index: &'a Index) -> Self {
+        lock(&index.save).busy += 1;
+        Self(index)
+    }
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.save).busy -= 1;
+    }
 }
 
 // A panic in one thread must not take the service down, and every critical
@@ -134,12 +164,24 @@ impl Index {
                 Err(e) => log::warn!("Discarding unusable index {}: {e:#}", file.display()),
             }
         }
+        let saved = file.metadata().and_then(|m| m.modified());
         let index = Self {
+            count: AtomicUsize::new(table.len()),
+            change: FairMutex::new(()),
+            save: Mutex::new(SaveState {
+                pending: false,
+                last: Instant::now(),
+                applied: saved
+                    .ok()
+                    .filter(|_| usable)
+                    .unwrap_or(SystemTime::UNIX_EPOCH),
+                // Until `catch_up` is through.
+                busy: 1,
+            }),
             roots: RwLock::new(roots.iter().map(|r| Root::open(r)).collect()),
             table: RwLock::new(table),
             embedder,
             file,
-            save: Mutex::default(),
             rebuild: Mutex::default(),
         };
         (index, usable)
@@ -147,30 +189,48 @@ impl Index {
 
     /// Apply what changed since the index was saved, or build it.
     pub fn catch_up(&self, usable: bool) {
+        let start = SystemTime::now();
         if usable {
             self.reconcile();
         } else {
             self.guarded_rebuild("Building the initial index");
+        }
+        {
+            let mut state = lock(&self.save);
+            state.applied = start;
+            state.busy -= 1;
+        }
+        self.save_pending(true);
+    }
+
+    /// Whether a build or a check of all files is running.
+    pub fn is_busy(&self) -> bool {
+        lock(&self.save).busy > 0
+    }
+
+    /// Record that every file change up to this time is in the index.
+    pub fn applied_until(&self, time: SystemTime) {
+        let mut state = lock(&self.save);
+        if state.busy == 0 {
+            state.applied = time;
         }
     }
 
     /// Indexed notes below these folders, plus the notes that are there now.
     pub fn notes_below(&self, folders: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
         let below = |path: &Path| folders.iter().any(|folder| path.starts_with(folder));
-        let known = read(&self.table);
-        let known = known.paths().iter().filter(|p| below(p)).cloned();
-        known
-            .chain(
-                folders
-                    .iter()
-                    .filter(|f| f.is_dir())
-                    .flat_map(|f| files::notes(f)),
-            )
-            .collect()
+        let mut notes: Vec<PathBuf> = {
+            let table = read(&self.table);
+            let known = table.paths().iter().filter(|p| below(p));
+            known.cloned().collect()
+        };
+        let folders = folders.iter().filter(|f| f.is_dir());
+        notes.extend(folders.flat_map(|f| files::notes(f)));
+        notes
     }
 
     pub fn len(&self) -> usize {
-        read(&self.table).len()
+        self.count.load(Ordering::Relaxed)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -185,7 +245,11 @@ impl Index {
     /// Rebuild from the files on disk. Returns false when a rebuild is
     /// already running. Queries keep using the old index meanwhile.
     pub fn rebuild(&self) -> bool {
-        self.guarded_rebuild("Manual reindex requested, rebuilding index")
+        let done = self.guarded_rebuild("Manual reindex requested, rebuilding index");
+        if done {
+            self.save_pending(true);
+        }
+        done
     }
 
     fn guarded_rebuild(&self, reason: &str) -> bool {
@@ -195,7 +259,7 @@ impl Index {
                 log::info!("A rebuild is already in progress");
                 return false;
             }
-            *running = Some(BTreeMap::new());
+            *running = Some(BTreeSet::new());
         }
         log::info!("{reason}");
         // Clears the marker even if the build panics.
@@ -206,20 +270,21 @@ impl Index {
             }
         }
         let running = Running(self);
+        let _busy = Busy::new(self);
 
         let table = self.build();
         let count = table.len();
-        *write(&self.table) = table;
-        let changed = lock(&self.rebuild).take().unwrap_or_default();
+        let changed = {
+            let _change = self.change.lock();
+            *write(&self.table) = table;
+            self.count.store(count, Ordering::Relaxed);
+            lock(&self.save).pending = true;
+            lock(&self.rebuild).take().unwrap_or_default()
+        };
         drop(running);
-        for (path, exists) in changed {
-            if exists {
-                self.update_logged(&path);
-            } else {
-                self.remove(&path);
-            }
+        for path in &changed {
+            self.refresh_logged(path);
         }
-        self.save_logged();
         log::info!("Rebuilt index with {count} files");
         true
     }
@@ -242,38 +307,35 @@ impl Index {
         table
     }
 
-    /// Apply everything that changed on disk since the last save.
+    /// Apply everything that changed on disk since the reference time.
     pub fn reconcile(&self) {
-        let saved = self.file.metadata().and_then(|m| m.modified()).ok();
-        let since = saved
-            .and_then(|t| t.checked_sub(RECONCILE_MARGIN))
+        let _busy = Busy::new(self);
+        let since = lock(&self.save)
+            .applied
+            .checked_sub(RECONCILE_MARGIN)
             .unwrap_or(SystemTime::UNIX_EPOCH);
         let roots = read(&self.roots).clone();
         let modified = |p: &Path| p.metadata().and_then(|m| m.modified()).ok();
-        let changed: Vec<PathBuf> = roots
-            .iter()
-            .flat_map(Root::notes)
-            .filter(|p| modified(p).is_some_and(|t| t > since) || !read(&self.table).contains(p))
+        let mut found = HashSet::new();
+        let mut changed = vec![];
+        for root in &roots {
+            for path in files::notes(root.path()) {
+                let fresh = modified(&path).is_some_and(|t| t >= since)
+                    || !read(&self.table).contains(&path);
+                if fresh && !root.is_ignored(&path) {
+                    changed.push(path.clone());
+                }
+                found.insert(path);
+            }
+        }
+        let known = read(&self.table).paths().to_vec();
+        let gone: Vec<PathBuf> = known
+            .into_iter()
+            .filter(|p| !found.contains(p) && !files::is_present(p))
             .collect();
-        let gone: Vec<PathBuf> = read(&self.table)
-            .paths()
-            .iter()
-            .filter(|p| !p.exists())
-            .cloned()
-            .collect();
-        if changed.is_empty() && gone.is_empty() {
-            return;
+        for path in gone.iter().chain(&changed) {
+            self.refresh_logged(path);
         }
-        // Saving halfway would move the reference time past files that are
-        // not indexed yet, so the only save comes at the end.
-        lock(&self.save).last = Some(Instant::now());
-        for path in &gone {
-            self.remove(path);
-        }
-        for path in &changed {
-            self.update_logged(path);
-        }
-        self.save_logged();
         log::info!(
             "Reconciled: {} changed or new, {} removed",
             changed.len(),
@@ -281,9 +343,22 @@ impl Index {
         );
     }
 
-    /// Add a file or refresh it. Files that do not belong to the index are left out.
-    pub fn update(&self, path: &Path) -> Result<()> {
-        if !path.exists() || path.extension().is_none_or(|e| e != "md") {
+    /// Bring the entry of a path in line with the file: add it, replace it or
+    /// remove it. Files that do not belong to the index are left alone.
+    pub fn refresh(&self, path: &Path) -> Result<()> {
+        if path.extension().is_none_or(|e| e != "md") {
+            return Ok(());
+        }
+        let _change = self.change.lock();
+        // Recorded in any case: a running rebuild may have read the file before.
+        if let Some(changes) = lock(&self.rebuild).as_mut() {
+            changes.insert(path.to_owned());
+        }
+        if !files::is_present(path) {
+            if write(&self.table).remove(path) {
+                log::info!("Removed {}", path.display());
+                self.changed();
+            }
             return Ok(());
         }
         if self.is_ignored(path) {
@@ -291,30 +366,20 @@ impl Index {
         }
         let vector = self.vector(path)?;
         write(&self.table).put(path.to_owned(), &vector)?;
-        self.changed(path, true);
         log::info!("Indexed {}", path.display());
+        self.changed();
         Ok(())
     }
 
-    fn update_logged(&self, path: &Path) {
-        if let Err(e) = self.update(path) {
+    pub fn refresh_logged(&self, path: &Path) {
+        if let Err(e) = self.refresh(path) {
             log::error!("Failed to index {}: {e:#}", path.display());
         }
     }
 
-    pub fn remove(&self, path: &Path) {
-        let removed = write(&self.table).remove(path);
-        // Recorded even if unknown: a running rebuild may have read the file already.
-        self.changed(path, false);
-        if removed {
-            log::info!("Removed {}", path.display());
-        }
-    }
-
-    fn changed(&self, path: &Path, exists: bool) {
-        if let Some(changes) = lock(&self.rebuild).as_mut() {
-            changes.insert(path.to_owned(), exists);
-        }
+    fn changed(&self) {
+        let count = read(&self.table).len();
+        self.count.store(count, Ordering::Relaxed);
         lock(&self.save).pending = true;
     }
 
@@ -349,29 +414,23 @@ impl Index {
 
     /// Save pending changes when the interval has passed, or at once with `force`.
     pub fn save_pending(&self, force: bool) {
-        let due = {
-            let state = lock(&self.save);
-            state.pending && (force || state.last.is_none_or(|t| t.elapsed() >= SAVE_INTERVAL))
-        };
-        if due {
-            self.save_logged();
-        }
-    }
-
-    fn save_logged(&self) {
-        // Set first: a failing disk is then retried once per interval, and a
-        // change made during the save stays pending.
-        *lock(&self.save) = SaveState {
-            pending: false,
-            last: Some(Instant::now()),
-        };
-        let saved = read(&self.table).save(&self.file, MODEL);
-        match saved {
-            Ok(()) => log::info!("Index saved"),
-            Err(e) => {
-                lock(&self.save).pending = true;
-                log::error!("Index not saved: {e:#}");
+        // Also waits for a save that is already running.
+        let _change = self.change.lock();
+        let applied = {
+            let mut state = lock(&self.save);
+            if !state.pending || !(force || state.last.elapsed() >= SAVE_INTERVAL) {
+                return;
             }
+            // Set even if the save fails: a full disk is retried once per interval.
+            state.last = Instant::now();
+            state.applied
+        };
+        match read(&self.table).save(&self.file, MODEL, applied) {
+            Ok(()) => {
+                lock(&self.save).pending = false;
+                log::info!("Index saved");
+            }
+            Err(e) => log::error!("Index not saved: {e:#}"),
         }
     }
 
@@ -604,9 +663,10 @@ mod tests {
         let index = vault.open();
         let new = vault.root.join("zebra.md");
         fs::write(&new, "zebra stripes").unwrap();
-        index.update(&new).unwrap();
+        index.refresh(&new).unwrap();
         assert_eq!(best(&index, "zebra stripes"), "zebra.md");
-        index.remove(&new);
+        fs::remove_file(&new).unwrap();
+        index.refresh(&new).unwrap();
         assert_eq!(index.len(), 3);
     }
 
@@ -645,11 +705,73 @@ mod tests {
         let vault = Vault::new(NOTES);
         let index = vault.open();
         let saved = fs::read(vault.file()).unwrap();
-        index.remove(&vault.root.join("apple.md"));
+        let apple = vault.root.join("apple.md");
+        fs::remove_file(&apple).unwrap();
+        index.refresh(&apple).unwrap();
         index.save_pending(false);
         assert_eq!(fs::read(vault.file()).unwrap(), saved);
         index.save_pending(true);
         assert_ne!(fs::read(vault.file()).unwrap(), saved);
+    }
+
+    #[test]
+    fn a_save_does_not_hide_changes_that_are_not_applied_yet() {
+        let vault = Vault::new(NOTES);
+        drop(vault.open());
+        vault.age_index(Duration::from_secs(3600));
+        fs::write(vault.root.join("apple.md"), "submarine periscope").unwrap();
+        fs::write(vault.root.join("tart.md"), "volcano lava").unwrap();
+        // Stopped while catching up: one change is applied, the other is not.
+        let roots = std::slice::from_ref(&vault.root);
+        let (index, usable) = Index::prepare(vault.file(), roots, Arc::new(FakeEmbedder));
+        assert!(usable && index.is_busy());
+        index.refresh(&vault.root.join("apple.md")).unwrap();
+        index.applied_until(SystemTime::now());
+        index.save_pending(true);
+        drop(index);
+        let index = vault.open();
+        assert_eq!(best(&index, "volcano lava"), "tart.md");
+        assert!(!index.is_busy());
+        let saved = vault.file().metadata().unwrap().modified().unwrap();
+        assert!(saved.elapsed().unwrap() < Duration::from_secs(60));
+    }
+
+    #[test]
+    fn parallel_saves_and_changes_leave_a_good_file() {
+        let vault = Vault::new(NOTES);
+        let index = vault.open();
+        let notes: Vec<PathBuf> = NOTES.iter().map(|(n, _)| vault.root.join(n)).collect();
+        std::thread::scope(|scope| {
+            for note in &notes {
+                let index = &index;
+                scope.spawn(move || {
+                    for _ in 0..20 {
+                        index.refresh(note).unwrap();
+                        index.save_pending(true);
+                    }
+                });
+            }
+        });
+        let dimension = FakeEmbedder.dimension();
+        assert_eq!(
+            Table::load(&vault.file(), MODEL, dimension).unwrap().len(),
+            3
+        );
+    }
+
+    #[test]
+    fn a_rename_that_only_changes_case_leaves_one_entry() {
+        let vault = Vault::new(NOTES);
+        let index = vault.open();
+        let (old, new) = (vault.root.join("apple.md"), vault.root.join("Apple.md"));
+        fs::rename(&old, &new).unwrap();
+        index.refresh(&old).unwrap();
+        index.refresh(&new).unwrap();
+        assert_eq!(index.len(), 3);
+        fs::rename(&new, &old).unwrap();
+        index.reconcile();
+        assert_eq!(index.len(), 3);
+        assert!(read(&index.table).contains(&old));
     }
 
     /// Changes a note while the rebuild is embedding, and tries a second rebuild.
@@ -669,8 +791,10 @@ mod tests {
                     assert!(!index.rebuild(), "only one rebuild at a time");
                     assert_eq!(index.len(), 3, "the old index stays available");
                     fs::write(&self.note, "submarine periscope").unwrap();
-                    index.update(&self.note).unwrap();
-                    index.remove(&self.note.with_file_name("tart.md"));
+                    index.refresh(&self.note).unwrap();
+                    let tart = self.note.with_file_name("tart.md");
+                    fs::remove_file(&tart).unwrap();
+                    index.refresh(&tart).unwrap();
                 }
             }
             FakeEmbedder.embed(text)

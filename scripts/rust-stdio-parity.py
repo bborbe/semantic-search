@@ -81,6 +81,11 @@ def main() -> int:
         ("search_related", {"query": "goal", "top_k": 2}),
         ("search_related", {}),
         ("search_related", {"query": "goal", "top_k": "x"}),
+        *(("search_related", {"query": "goal", "top_k": x}) for x in (3.0, 2.5, " 3 ", "3.0", None)),
+        *(
+            ("get_content", {"path": note, "query": "goal", "context_lines": 0, "snippet": x})
+            for x in (1, 0, 2, "yes", "Off", "maybe", None)
+        ),
         ("check_duplicates", {"file_path": note}),
         ("check_duplicates", {"file_path": "nope.md"}),
         ("get_content", {"path": note}),

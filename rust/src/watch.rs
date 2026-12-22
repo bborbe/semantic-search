@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
 use notify::event::{EventKind, ModifyKind};
@@ -40,31 +40,37 @@ struct Batch {
     notes: BTreeSet<PathBuf>,
     folders: BTreeSet<PathBuf>,
     lost_events: bool,
-    since: Option<Instant>,
 }
 
 fn follow(index: &Index, events: &Receiver<notify::Result<Event>>) {
     let mut batch = Batch::default();
+    let mut applied = Instant::now();
     loop {
         match events.recv_timeout(QUIET) {
-            Ok(Ok(event)) => batch.add(index, &event),
-            Ok(Err(e)) => {
-                log::warn!("File watching reported a problem: {e}");
-                batch.lost_events = true;
-                batch.since.get_or_insert_with(Instant::now);
+            Ok(event) => {
+                batch.add(index, event);
+                if applied.elapsed() < LATEST {
+                    continue;
+                }
             }
-            Err(RecvTimeoutError::Timeout) => {
-                std::mem::take(&mut batch).apply(index);
-                index.save_pending(false);
-            }
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
                 batch.apply(index);
                 return;
             }
         }
-        if batch.since.is_some_and(|t| t.elapsed() >= LATEST) {
-            std::mem::take(&mut batch).apply(index);
+        // With the queue empty, the batch holds everything up to this moment.
+        while let Ok(event) = events.try_recv() {
+            batch.add(index, event);
         }
+        let now = SystemTime::now();
+        if std::mem::take(&mut batch).apply(index) {
+            index.applied_until(now);
+        } else {
+            batch.lost_events = true;
+        }
+        index.save_pending(false);
+        applied = Instant::now();
     }
 }
 
@@ -75,11 +81,18 @@ fn is_hidden(path: &Path) -> bool {
 }
 
 impl Batch {
-    fn add(&mut self, index: &Index, event: &Event) {
+    fn add(&mut self, index: &Index, event: notify::Result<Event>) {
+        let event = match event {
+            Ok(event) => event,
+            Err(e) => {
+                log::warn!("File watching reported a problem: {e}");
+                self.lost_events = true;
+                return;
+            }
+        };
         if event.need_rescan() {
             log::warn!("File events were lost, checking all files");
             self.lost_events = true;
-            self.since.get_or_insert_with(Instant::now);
         }
         if matches!(event.kind, EventKind::Access(_)) {
             return;
@@ -99,16 +112,16 @@ impl Batch {
             {
                 // Moving a folder reports only the folder itself.
                 self.folders.insert(path.clone());
-            } else {
-                continue;
             }
-            self.since.get_or_insert_with(Instant::now);
         }
     }
 
     /// What happened to a file does not matter, only what is there now.
-    fn apply(mut self, index: &Index) {
-        if self.lost_events {
+    /// Returns false when lost events still have to be made up for.
+    fn apply(mut self, index: &Index) -> bool {
+        // A build or another check of all files is already reading everything.
+        let postponed = self.lost_events && index.is_busy();
+        if self.lost_events && !postponed {
             index.reconcile();
         }
         if !self.folders.is_empty() {
@@ -119,14 +132,9 @@ impl Batch {
                     .filter(|p| !is_hidden(p)),
             );
         }
-        let (present, gone): (Vec<_>, Vec<_>) = self.notes.into_iter().partition(|p| p.exists());
-        for path in &gone {
-            index.remove(path);
+        for path in &self.notes {
+            index.refresh_logged(path);
         }
-        for path in &present {
-            if let Err(e) = index.update(path) {
-                log::error!("Failed to index {}: {e:#}", path.display());
-            }
-        }
+        !postponed
     }
 }

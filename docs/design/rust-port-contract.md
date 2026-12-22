@@ -39,7 +39,7 @@ Details that are easy to get wrong:
 ## Which files are indexed
 
 - Every `*.md` below each root, in root order. Hidden directories are included in a full build. Directory symlinks are not followed. Paths containing `.semantic-search` are skipped.
-- `.semanticignore` at each root: gitignore rules relative to that root. A bad pattern is skipped with a warning and the good ones still apply.
+- `.semanticignore` at each root: gitignore rules relative to that root, as the Python library `pathspec` reads them (`rust/src/patterns.rs` lists where that differs from git). A bad pattern is skipped with a warning and the good ones still apply.
 - A file that cannot be indexed is logged and skipped; it never stops a build.
 
 ## Search

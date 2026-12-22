@@ -52,7 +52,13 @@ pub async fn serve(scopes: ScopeMap, host: &str, port: u16) -> Result<()> {
     }
 
     let loading = app.clone();
-    tokio::task::spawn_blocking(move || loading.service.load(&loading.scopes.union()));
+    tokio::spawn(async move {
+        let service = loading.service.clone();
+        let work = move || loading.service.load(&loading.scopes.union());
+        if let Err(e) = tokio::task::spawn_blocking(work).await {
+            service.fail(format!("loading the index panicked: {e}"));
+        }
+    });
 
     // Open MCP streams never end on their own, so there is no point in
     // waiting for them when stopping.

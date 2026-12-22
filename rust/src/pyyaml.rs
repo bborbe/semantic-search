@@ -8,8 +8,13 @@ use std::sync::LazyLock;
 
 use anyhow::{bail, Context, Result};
 use regex::Regex;
-use yaml_rust2::parser::{Event, MarkedEventReceiver, Parser, Tag};
-use yaml_rust2::scanner::{Marker, TScalarStyle};
+use yaml_rust2::parser::{Event, Parser, Tag};
+use yaml_rust2::scanner::TScalarStyle;
+
+/// Deeper nesting is refused; Python gives up at a few hundred levels.
+const MAX_DEPTH: usize = 100;
+/// Aliases may repeat at most this many values, or a tiny note could fill the memory.
+const MAX_REPEATED: usize = 100_000;
 
 /// A constructed YAML value.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +76,15 @@ impl Value {
                     .collect();
                 format!("{{{}}}", items.join(", "))
             }
+        }
+    }
+
+    /// The number of values in it, itself included.
+    fn size(&self) -> usize {
+        1 + match self {
+            Value::List(l) => l.iter().map(Value::size).sum(),
+            Value::Map(m) => m.iter().map(|(k, v)| k.size() + v.size()).sum(),
+            _ => 0,
         }
     }
 
@@ -150,11 +164,17 @@ pub fn safe_load(source: &str) -> Result<Value> {
         bail!("unacceptable character #x{:04x}", c as u32);
     }
     let mut builder = Builder::default();
-    Parser::new_from_str(source)
-        .load(&mut builder, true)
-        .context("invalid YAML")?;
-    if let Some(error) = builder.error {
-        bail!(error);
+    // Not `Parser::load`, which recurses and overflows the stack on deep nesting.
+    let mut parser = Parser::new_from_str(source);
+    loop {
+        let (event, _) = parser.next_token().context("invalid YAML")?;
+        if event == Event::StreamEnd {
+            break;
+        }
+        builder.on_event(event);
+        if let Some(error) = builder.error {
+            bail!(error);
+        }
     }
     if builder.documents > 1 {
         bail!("expected a single document in the stream");
@@ -177,6 +197,7 @@ struct Builder {
     anchors: HashMap<usize, Value>,
     root: Option<Value>,
     documents: usize,
+    repeated: usize,
     error: Option<String>,
 }
 
@@ -269,16 +290,19 @@ impl Builder {
     }
 }
 
-impl MarkedEventReceiver for Builder {
-    fn on_event(&mut self, event: Event, _: Marker) {
-        if self.error.is_some() {
-            return;
-        }
+impl Builder {
+    fn on_event(&mut self, event: Event) {
         match event {
             Event::DocumentStart => self.documents += 1,
             Event::Scalar(text, style, anchor, tag) => self.scalar(text, style, anchor, tag),
             Event::Alias(anchor) => match self.anchors.get(&anchor).cloned() {
-                Some(value) => self.add(0, value, false),
+                Some(value) => {
+                    self.repeated += value.size();
+                    if self.repeated > MAX_REPEATED {
+                        return self.fail("aliases repeat too many values");
+                    }
+                    self.add(0, value, false);
+                }
                 None => self.fail("found undefined alias"),
             },
             Event::SequenceStart(_, Some(tag)) | Event::MappingStart(_, Some(tag)) => {
@@ -286,6 +310,9 @@ impl MarkedEventReceiver for Builder {
                     "unsupported collection tag '{}{}'",
                     tag.handle, tag.suffix
                 ));
+            }
+            Event::SequenceStart(..) | Event::MappingStart(..) if self.stack.len() >= MAX_DEPTH => {
+                self.fail("nested too deeply");
             }
             Event::SequenceStart(anchor, None) => self.stack.push(Frame::List(anchor, vec![])),
             Event::MappingStart(anchor, None) => {
@@ -548,5 +575,23 @@ mod tests {
     #[test]
     fn last_duplicate_key_wins() {
         assert_eq!(text("v: a\nv: b"), "b");
+    }
+
+    #[test]
+    fn hostile_input_is_refused() {
+        for deep in [
+            "- ".repeat(50_000),
+            "[".repeat(50_000),
+            "{a: ".repeat(50_000),
+        ] {
+            assert!(safe_load(&deep).is_err());
+        }
+        assert!(safe_load(&format!("{}x", "- ".repeat(50))).is_ok());
+        let mut bomb = String::from("a0: &a0 [x, x, x, x, x, x, x, x, x]\n");
+        for n in 1..12 {
+            let links = vec![format!("*a{}", n - 1); 9].join(", ");
+            bomb.push_str(&format!("a{n}: &a{n} [{links}]\n"));
+        }
+        assert!(safe_load(&bomb).is_err());
     }
 }

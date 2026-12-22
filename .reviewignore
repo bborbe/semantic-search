@@ -5,3 +5,5 @@
 # dark-factory pipeline's own audit, not the PR reviewer)
 prompts/
 specs/
+# generated lock file
+rust/Cargo.lock
