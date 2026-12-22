@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: `scopes.yaml` and the configure command name `~/code` and `~/vaults`, where the repos and vaults now live
+
 ## v0.27.0
 
 - feat: replace the Python version with the Rust version, which was in `rust/` and is now the whole project. Commands, endpoints, MCP tools and configuration stay the same. `uv tool install` and `uvx` no longer work after v0.26.0; use `brew install bborbe/tap/semantic-search` (Apple silicon) or `cargo install`
