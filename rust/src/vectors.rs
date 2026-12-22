@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{bail, ensure, Context, Result};
@@ -20,9 +21,9 @@ const ABANDONED: Duration = Duration::from_secs(60 * 60);
 #[derive(Clone, Debug)]
 pub struct Table {
     dimension: usize,
-    paths: Vec<PathBuf>,
+    paths: Vec<Arc<Path>>,
     vectors: Vec<f32>,
-    rows: HashMap<PathBuf, usize>,
+    rows: HashMap<Arc<Path>, usize>,
 }
 
 impl Table {
@@ -47,7 +48,7 @@ impl Table {
         self.rows.contains_key(path)
     }
 
-    pub fn paths(&self) -> &[PathBuf] {
+    pub fn paths(&self) -> &[Arc<Path>] {
         &self.paths
     }
 
@@ -57,10 +58,11 @@ impl Table {
             vector.len() == self.dimension,
             "a vector has the wrong length"
         );
-        if let Some(row) = self.rows.get(&path) {
+        if let Some(row) = self.rows.get(path.as_path()) {
             let start = row * self.dimension;
             self.vectors[start..start + self.dimension].copy_from_slice(vector);
         } else {
+            let path: Arc<Path> = path.into();
             self.rows.insert(path.clone(), self.paths.len());
             self.paths.push(path);
             self.vectors.extend_from_slice(vector);
@@ -86,15 +88,18 @@ impl Table {
     }
 
     /// Every row with its score, best first. Equal scores are ordered by path.
-    pub fn ranked(&self, query: &[f32]) -> Vec<(f32, &Path)> {
-        let mut scored: Vec<(f32, &Path)> = self
+    pub fn ranked(&self, query: &[f32]) -> Vec<(f32, Arc<Path>)> {
+        let mut scored: Vec<(f32, &Arc<Path>)> = self
             .vectors
             .chunks_exact(self.dimension)
             .zip(&self.paths)
-            .map(|(vector, path)| (dot(vector, query), path.as_path()))
+            .map(|(vector, path)| (dot(vector, query), path))
             .collect();
         scored.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(b.1)));
         scored
+            .into_iter()
+            .map(|(score, path)| (score, path.clone()))
+            .collect()
     }
 
     /// Write the table to a temporary file and rename it into place. The file
@@ -176,6 +181,7 @@ impl Table {
         let mut table = Self::new(dimension);
         for row in 0..count {
             let path = PathBuf::from(std::ffi::OsString::from_vec(input.bytes()?));
+            let path: Arc<Path> = path.into();
             if table.rows.insert(path.clone(), row).is_some() {
                 bail!("the index lists {} twice", path.display());
             }

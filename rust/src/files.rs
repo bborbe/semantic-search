@@ -81,30 +81,31 @@ fn is_note(path: &Path) -> bool {
     name.ends_with(".md") && !path.to_string_lossy().contains(".semantic-search")
 }
 
-/// Whether a file exists under exactly this name. On a file system that ignores
-/// case, `Note.md` still opens after it was renamed to `note.md`.
-pub fn is_present(path: &Path) -> bool {
+/// Whether a file exists under exactly this name below the root. On a file
+/// system that ignores case, `Note.md` still opens after it, or a folder above
+/// it, was renamed to `note.md`.
+pub fn is_present(path: &Path, root: &Path) -> bool {
     if !path.exists() {
         return false;
     }
-    if !cfg!(target_os = "macos") {
-        return true;
-    }
-    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+    let (Ok(relative), Ok(real)) = (path.strip_prefix(root), path.canonicalize()) else {
         return true;
     };
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return true;
-    };
-    let lower = name.to_string_lossy().to_lowercase();
-    let mut renamed = false;
-    for entry in entries.flatten() {
-        if entry.file_name() == name {
+    // Compare with the names on disk from the end. Behind a symlink the real
+    // path is a different one, so the comparison stops there.
+    let below_root = relative.components().count();
+    let mut given = path;
+    for (name, real) in path.iter().rev().zip(real.iter().rev()).take(below_root) {
+        if given.is_symlink() {
             return true;
         }
-        renamed |= entry.file_name().to_string_lossy().to_lowercase() == lower;
+        if name != real {
+            let lower = |name: &std::ffi::OsStr| name.to_string_lossy().to_lowercase();
+            return lower(name) != lower(real);
+        }
+        given = given.parent().unwrap_or(given);
     }
-    !renamed
+    true
 }
 
 /// Resolve symlinks and `..`. A path that does not exist keeps its missing

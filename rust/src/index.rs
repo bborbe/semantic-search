@@ -222,7 +222,7 @@ impl Index {
         let mut notes: Vec<PathBuf> = {
             let table = read(&self.table);
             let known = table.paths().iter().filter(|p| below(p));
-            known.cloned().collect()
+            known.map(|p| p.to_path_buf()).collect()
         };
         let folders = folders.iter().filter(|f| f.is_dir());
         notes.extend(folders.flat_map(|f| files::notes(f)));
@@ -281,7 +281,8 @@ impl Index {
             lock(&self.save).pending = true;
             lock(&self.rebuild).take().unwrap_or_default()
         };
-        drop(running);
+        // The marker is gone already, and may belong to the next rebuild now.
+        std::mem::forget(running);
         for path in &changed {
             self.refresh_logged(path);
         }
@@ -331,7 +332,8 @@ impl Index {
         let known = read(&self.table).paths().to_vec();
         let gone: Vec<PathBuf> = known
             .into_iter()
-            .filter(|p| !found.contains(p) && !files::is_present(p))
+            .filter(|p| !found.contains(&**p) && !self.is_present(p))
+            .map(|p| p.to_path_buf())
             .collect();
         for path in gone.iter().chain(&changed) {
             self.refresh_logged(path);
@@ -354,7 +356,7 @@ impl Index {
         if let Some(changes) = lock(&self.rebuild).as_mut() {
             changes.insert(path.to_owned());
         }
-        if !files::is_present(path) {
+        if !self.is_present(path) {
             if write(&self.table).remove(path) {
                 log::info!("Removed {}", path.display());
                 self.changed();
@@ -369,6 +371,14 @@ impl Index {
         log::info!("Indexed {}", path.display());
         self.changed();
         Ok(())
+    }
+
+    fn is_present(&self, path: &Path) -> bool {
+        let roots = read(&self.roots);
+        match roots.iter().find(|root| path.starts_with(root.path())) {
+            Some(root) => files::is_present(path, root.path()),
+            None => path.exists(),
+        }
     }
 
     pub fn refresh_logged(&self, path: &Path) {
@@ -442,9 +452,10 @@ impl Index {
         ensure!(top_k > 0, "top_k must be positive");
         let vector = self.embedder.embed(query)?;
         let scope = scope.map(Scope::new);
-        let table = read(&self.table);
-        Ok(table
-            .ranked(&vector)
+        // Released at once: the checks below read from disk, and a waiting change
+        // would hold up other searches.
+        let ranked = read(&self.table).ranked(&vector);
+        Ok(ranked
             .into_iter()
             .filter(|(_, path)| scope.as_ref().is_none_or(|s| s.contains(path)))
             .take(usize::try_from(top_k)?)
@@ -477,9 +488,10 @@ impl Index {
         let vector = self.vector(&file)?;
         let itself = resolve(&file);
         let scope = scope.map(Scope::new);
-        let table = read(&self.table);
-        Ok(Ok(table
-            .ranked(&vector)
+        // Released at once: the checks below read from disk, and a waiting change
+        // would hold up other searches.
+        let ranked = read(&self.table).ranked(&vector);
+        Ok(Ok(ranked
             .into_iter()
             .take_while(|(score, _)| f64::from(*score) > threshold)
             .filter(|(_, path)| scope.as_ref().is_none_or(|s| s.contains(path)))
@@ -772,6 +784,10 @@ mod tests {
         index.reconcile();
         assert_eq!(index.len(), 3);
         assert!(read(&index.table).contains(&old));
+        fs::rename(vault.root.join("sub"), vault.root.join("Sub")).unwrap();
+        index.reconcile();
+        assert_eq!(index.len(), 3);
+        assert!(read(&index.table).contains(&vault.root.join("Sub/kafka.md")));
     }
 
     /// Changes a note while the rebuild is embedding, and tries a second rebuild.
