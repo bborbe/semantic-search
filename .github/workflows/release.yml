@@ -1,0 +1,41 @@
+name: Release
+
+# Runs when a GitHub Release is PUBLISHED, not on a tag: every merge is tagged
+# automatically, and only a deliberate Release may reach Homebrew.
+# See docs/releasing-semantic-search.md.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  goreleaser:
+    # The macOS build uses Metal and Accelerate, so it needs macOS.
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # goreleaser needs the full history and the tags.
+          fetch-depth: 0
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      # The binaries take their version from the changelog.
+      - name: Check that the changelog names this release
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: test "$(grep -m1 '^## ' CHANGELOG.md)" = "## $TAG"
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: 'v2.20.1'
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Can write to bborbe/homebrew-tap only.
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

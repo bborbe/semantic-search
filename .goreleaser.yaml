@@ -1,0 +1,69 @@
+# Publishes the Rust binaries (rust/) and their Homebrew cask.
+# See docs/releasing-semantic-search.md.
+version: 2
+
+project_name: semantic-search
+
+# The version is read from CHANGELOG.md by rust/build.rs, so it needs no flag here.
+builds:
+  - &build
+    id: semantic-search
+    builder: rust
+    dir: rust
+    binary: semantic-search
+    tool: cargo
+    command: build
+    flags:
+      - --release
+      - --locked
+      - --bins
+    targets:
+      - aarch64-apple-darwin
+  - <<: *build
+    id: semantic-search-http
+    binary: semantic-search-http
+  - <<: *build
+    id: semantic-search-mcp
+    binary: semantic-search-mcp
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: "checksums.txt"
+
+release:
+  github:
+    owner: bborbe
+    name: semantic-search
+  # Keeps the notes of the Release, which come from CHANGELOG.md. This is not about files.
+  mode: keep-existing
+  # Files are uploaded before the cask step. Without this, a run that failed there
+  # cannot be repeated (`422 already_exists`).
+  replace_existing_artifacts: true
+
+homebrew_casks:
+  - name: semantic-search
+    description: "Semantic search over markdown files, with REST and MCP servers"
+    homepage: "https://github.com/bborbe/semantic-search"
+    binaries:
+      - semantic-search
+      - semantic-search-http
+      - semantic-search-mcp
+    repository:
+      owner: bborbe
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    commit_author:
+      name: goreleaser-bot
+      email: goreleaser@benjamin-borbe.de
+    # The programs are unsigned; without this, Gatekeeper refuses their first start.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/semantic-search"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/semantic-search-http"], must_succeed: false
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/semantic-search-mcp"], must_succeed: false
+          end
