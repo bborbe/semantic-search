@@ -1,0 +1,48 @@
+[package]
+name = "semantic-search"
+# The real version comes from CHANGELOG.md, see build.rs.
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.88"
+license = "BSD-2-Clause"
+description = "Semantic search over markdown files (MCP + REST modes)"
+publish = false
+
+[features]
+# A stand-in for the model, for tests that run the binaries.
+fake-embedder = []
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+clap = { version = "4", features = ["derive"] }
+form_urlencoded = "1"
+hf-hub = { version = "0.4", default-features = false, features = ["ureq", "rustls-tls"] }
+ignore = "0.4"
+log = { version = "0.4", features = ["std"] }
+md-5 = "0.10"
+notify = "9"
+parking_lot = "0.12"
+regex = "1"
+rmcp = { version = "3", features = ["server", "transport-io", "transport-streamable-http-server"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokenizers = "0.22"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+walkdir = "2"
+yaml-rust2 = "0.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+candle-core = { version = "0.11", features = ["accelerate", "metal"] }
+candle-nn = { version = "0.11", features = ["accelerate", "metal"] }
+candle-transformers = { version = "0.11", features = ["accelerate", "metal"] }
+objc2 = "0.6"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"

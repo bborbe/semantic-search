@@ -32,6 +32,16 @@ uv tool install --index https://download.pytorch.org/whl/cpu \
 uv tool install git+https://github.com/bborbe/semantic-search
 ```
 
+### Rust port (preview)
+
+`rust/` holds a port of all three binaries with the same commands, endpoints and MCP tools, without Python or PyTorch. The Python version is still the reference; [docs/design/rust-port-contract.md](docs/design/rust-port-contract.md) lists what is the same and what differs. It needs a [Rust toolchain](https://rustup.rs) to install:
+
+```bash
+cargo install --locked --git https://github.com/bborbe/semantic-search --tag vX.Y.Z --root ~/.local/share/semantic-search-rust
+```
+
+The separate `--root` keeps the binaries, which have the same names, from replacing the Python ones. The port keeps its own index cache, so both can run side by side on different ports. On macOS it uses the Apple GPU, elsewhere the CPU.
+
 ## Upgrade
 
 ```bash
@@ -302,6 +312,9 @@ make check
 
 # Run tests
 make test
+
+# Format, lint and test the Rust port
+make rust-precommit
 ```
 
 ## License
