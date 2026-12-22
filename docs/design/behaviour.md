@@ -36,7 +36,7 @@ Details that are easy to get wrong:
 ## Which files are indexed
 
 - Every `*.md` below each root, in root order. Hidden directories are included in a full build. Directory symlinks are not followed. Paths containing `.semantic-search` are skipped.
-- `.semanticignore` at each root: gitignore rules relative to that root, as the Python library `pathspec` reads them (`src/patterns.rs` lists where that differs from git). A bad pattern is skipped with a warning and the good ones still apply.
+- `.semanticignore` at each root: gitignore rules relative to that root, as the Python library `pathspec` reads them (`src/patterns.rs` lists where that differs from git). A bad pattern is skipped with a warning and the good ones still apply. The rules also apply when the root is a relative path or a symlink; up to v0.26.0 they did not.
 - A file that cannot be indexed is logged and skipped; it never stops a build.
 
 ## Search

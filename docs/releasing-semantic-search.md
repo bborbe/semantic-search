@@ -40,6 +40,7 @@ HOMEBREW_TAP_TOKEN=x goreleaser release --snapshot --clean
 Only needed when the bot is not available: rename `## Unreleased` to `## vX.Y.Z`, run `make release-check`, commit as `release vX.Y.Z`, tag, push both, and publish the Release:
 
 ```bash
+TAG=vX.Y.Z
 gh release create "$TAG" -R bborbe/semantic-search --title "$TAG" \
   --notes "$(awk -v tag="## $TAG" '$0 == tag {f=1; next} /^## v/ {f=0} f' CHANGELOG.md)"
 ```

@@ -47,10 +47,12 @@ impl Root {
 
     /// Whether the rules exclude this file. Files outside the root never are.
     pub fn is_ignored(&self, file: &Path) -> bool {
-        // The file is compared with the resolved root without
-        // resolving the file itself, so rules do not apply below a root that
-        // is configured through a symlink.
-        let Ok(relative) = file.strip_prefix(&self.resolved) else {
+        // Listed files start with the root as configured, which can be relative
+        // or a symlink. File events can name the resolved root instead.
+        let Ok(relative) = file
+            .strip_prefix(&self.path)
+            .or_else(|_| file.strip_prefix(&self.resolved))
+        else {
             return false;
         };
         relative == Path::new(IGNORE_FILE) || self.rules.ignore(relative)
@@ -236,6 +238,33 @@ mod tests {
         fs::write(dir.path().join(IGNORE_FILE), "a.md").unwrap();
         root.reload();
         assert_eq!(names(&root), ["b.md"]);
+    }
+
+    #[test]
+    fn rules_apply_below_a_symlinked_root() {
+        let (dir, _) = tree(&["a.md", "old/b.md"], "/old/\n");
+        let links = tempfile::tempdir().unwrap();
+        let link = links.path().join("vault");
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        let root = Root::open(&link);
+        assert_eq!(names(&root), ["a.md"]);
+        assert!(root.is_ignored(&link.join("old/b.md")));
+        assert!(root.is_ignored(&resolve(dir.path()).join("old/b.md")));
+        assert!(!root.is_ignored(&resolve(dir.path()).join("a.md")));
+    }
+
+    #[test]
+    fn rules_apply_below_a_relative_root() {
+        // Tests run in the folder of the crate, so this needs no other one.
+        let dir = tempfile::tempdir_in(".").unwrap();
+        fs::create_dir(dir.path().join("old")).unwrap();
+        fs::write(dir.path().join("a.md"), "x").unwrap();
+        fs::write(dir.path().join("old/b.md"), "x").unwrap();
+        fs::write(dir.path().join(IGNORE_FILE), "/old/\n").unwrap();
+        let relative = Path::new(".").join(dir.path().file_name().unwrap());
+        let root = Root::open(&relative);
+        assert_eq!(names(&root), ["a.md"]);
+        assert!(root.is_ignored(&resolve(&relative).join("old/b.md")));
     }
 
     #[test]

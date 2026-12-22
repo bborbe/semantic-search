@@ -85,7 +85,7 @@ TAG=$(curl -fsS https://api.github.com/repos/bborbe/semantic-search/releases/lat
 cargo install --locked --git https://github.com/bborbe/semantic-search --tag "$TAG"
 ```
 
-Re-check `command -v semantic-search-http`. If still missing, STOP and surface the install error.
+The new binary is `$(brew --prefix)/bin/semantic-search-http` or `~/.cargo/bin/semantic-search-http`. Check that this file exists and answers `--version`; if not, STOP and surface the install error. Do not rely on `command -v` here: an older install can come first on `PATH`.
 
 #### 2b: Present → check for updates
 
@@ -105,7 +105,7 @@ If `LATEST` is non-empty and `INSTALLED != LATEST`, ask (single yes/no):
 
 If yes, first check where the binary comes from (`readlink -f "$(command -v semantic-search-http)"`):
 
-- **`uv/tools`**: this is the old Python version, which gets no more releases. Install the current one as in 2a, use its path in Step 3, and suggest `uv tool uninstall semantic-search` once the service runs.
+- **`uv/tools`**: this is the old Python version, which gets no more releases. Install the current one as in 2a and use the full path from there in Step 3. The old programs in `~/.local/bin` can come first on `PATH` and hide the new ones, so once the service runs, suggest `uv tool uninstall semantic-search` and check that `command -v semantic-search` names the new one.
 - **Homebrew**: `brew update && brew upgrade bborbe/tap/semantic-search`
 - **`.cargo/bin`**: `cargo install --locked --git https://github.com/bborbe/semantic-search --tag "$LATEST"`
 
