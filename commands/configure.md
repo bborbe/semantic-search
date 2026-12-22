@@ -103,10 +103,10 @@ If `LATEST` is non-empty and `INSTALLED != LATEST`, ask (single yes/no):
 
 > `semantic-search` is at `<INSTALLED>`, latest is `<LATEST>`. Upgrade now?
 
-If yes, first check where the binary comes from (`readlink -f "$(command -v semantic-search-http)"`):
+If yes, first check where the binary comes from (`ls -l "$(command -v semantic-search-http)"` shows the path, and the target if it is a link):
 
 - **`uv/tools`**: this is the old Python version, which gets no more releases. Install the current one as in 2a and use the full path from there in Step 3. The old programs in `~/.local/bin` can come first on `PATH` and hide the new ones, so once the service runs, suggest `uv tool uninstall semantic-search` and check that `command -v semantic-search` names the new one.
-- **Homebrew**: `brew update && brew upgrade bborbe/tap/semantic-search`
+- **`Caskroom`** (Homebrew): `brew update && brew upgrade bborbe/tap/semantic-search`
 - **`.cargo/bin`**: `cargo install --locked --git https://github.com/bborbe/semantic-search --tag "$LATEST"`
 
 Then restart any running services so they pick up the new binary:

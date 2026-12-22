@@ -1,4 +1,5 @@
 autoGeneratePrompts: true
+containerImage: "local/claude-yolo-rust:v0.18.1" # built from Dockerfile.dark-factory
 maxContainers: 8
 preflightCommand: "make precommit"
 preflightInterval: "8h"

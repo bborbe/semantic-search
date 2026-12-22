@@ -88,7 +88,11 @@ Skip the scenario gate only if nothing in `src/`, `build.rs`, `Cargo.toml` or `C
 - **Before starting daemon** -- run `dark-factory status` first to check if one is already running.
 - **Start daemon in background** -- use Bash tool with `run_in_background: true` (not foreground, not detached with `&`)
 
-**The default dark-factory container has no `cargo`.** A run needs a `containerImage` with a Rust toolchain; without one, `make precommit` and `make test` fail there.
+**dark-factory runs in an image with Rust**, because its default image has no `cargo`. `.dark-factory.yaml` names it; it is not published, so build it once per computer, and again when `Dockerfile.dark-factory` changes:
+
+```bash
+docker build -t local/claude-yolo-rust:v0.18.1 - < Dockerfile.dark-factory
+```
 
 ## Development Standards
 

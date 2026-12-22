@@ -233,6 +233,5 @@ Its schema, kept for reference: `captured_at`, `purpose`, `top_k`, `ports` (keye
 query → port → block, where each block is `{query, results, count}` and each result is
 `{path, score}`. Only `queries` and `top_k` are still consumed.
 
-`scripts/replay-scope-fixture.py` is likewise not the acceptance tool: it compares **paths
-only** (`fetch_paths` and `expected_paths` both extract `entry["path"]`), so it is
-structurally incapable of observing a score change.
+The script that replayed the fixture was removed with the Python version. It was not the
+acceptance tool either: it compared **paths only**, so it could not observe a score change.
