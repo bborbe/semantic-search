@@ -63,10 +63,10 @@ otherwise read from the user config default `~/.config/semantic-search/config.ya
 ```yaml
 scopes:
   personal:
-    - /Users/bborbe/Documents/Obsidian/Personal
-    - /Users/bborbe/Documents/workspaces/coding/docs
+    - $HOME/vaults/private-personal
+    - $HOME/code/coding/docs
   starcitzen:
-    - /Users/bborbe/Documents/Obsidian/StarCitizen
+    - $HOME/vaults/private-starcitizen
 ```
 
 `src/scopes.rs` owns loading, validating and resolving the scope map, and the union of

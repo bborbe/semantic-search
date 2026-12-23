@@ -58,7 +58,7 @@ Create `~/Library/LaunchAgents/com.github.bborbe.semantic-search-http.plist`:
     <key>EnvironmentVariables</key>
     <dict>
         <key>CONTENT_PATH</key>
-        <string>/Users/YOUR_USER/Documents/Obsidian/Personal,/Users/YOUR_USER/Documents/Obsidian/Work</string>
+        <string>$HOME/vaults/private-personal,$HOME/vaults/Work</string>
         <key>LOG_LEVEL</key>
         <string>INFO</string>
         <key>LOG_FILE</key>
@@ -129,7 +129,7 @@ curl http://127.0.0.1:8321/health
 Expected response:
 
 ```json
-{"status": "ok", "paths": ["/Users/YOUR_USER/Documents/Obsidian/Personal", "..."], "indexed_files": 1234}
+{"status": "ok", "paths": ["$HOME/vaults/private-personal", "..."], "indexed_files": 1234}
 ```
 
 Check logs:

@@ -7,7 +7,7 @@ status: active
 Validates that `semantic-search-mcp serve` writes only JSON-RPC frames to stdout while all log output goes to stderr, so MCP clients (Claude Code, Cursor) receive a clean protocol channel.
 
 ## Setup
-- [ ] Working tree is the repo under change (`cd ~/Documents/workspaces/semantic-search`)
+- [ ] Working tree is the repo under change (`cd $HOME/code/semantic-search`)
 - [ ] `make build` has been run; `target/release/semantic-search-mcp --version` works
 - [ ] Prepare a content directory: `CONTENT_DIR=$(scenarios/helper/setup-content-dir.sh)`
 

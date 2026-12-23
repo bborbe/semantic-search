@@ -7,7 +7,7 @@ status: active
 Validates over a real socket that `GET /reindex` routes through the compaction guard: a manual reindex returns 200 and actually rebuilds, while a second `/reindex` issued while the first is still running returns HTTP 409 with nested error code `REINDEX_IN_PROGRESS` instead of starting a second rebuild. Covers the wire-level guarantee that in-process tests cannot certify — in particular that the busy response survives serialization.
 
 ## Setup
-- [ ] Working tree is the repo under change (`cd ~/Documents/workspaces/semantic-search`)
+- [ ] Working tree is the repo under change (`cd $HOME/code/semantic-search`)
 - [ ] `make build` has been run; `target/release/semantic-search-http --version` works
 - [ ] Port `18324` is free: `lsof -i :18324` returns nothing
 - [ ] `curl` and `jq` are on PATH

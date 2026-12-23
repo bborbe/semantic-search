@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- docs: name the new code and vault folders in docs and scenarios
+
 ## v0.28.0
 
 - fix: `scopes.yaml` and the configure command name `~/code` and `~/vaults`, where the repos and vaults now live
