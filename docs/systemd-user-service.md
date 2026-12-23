@@ -128,7 +128,7 @@ curl http://127.0.0.1:8321/health
 Expected response:
 
 ```json
-{"status": "ok", "paths": ["$HOME/vaults/private-personal", "..."], "indexed_files": 1234}
+{"status": "ok", "paths": ["<HOME>/vaults/private-personal", "..."], "indexed_files": 1234}
 ```
 
 Follow logs:
