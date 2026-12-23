@@ -7,7 +7,7 @@ status: active
 Validates that `semantic-search-http` returns the documented nested error shape over a real socket for the two contract-critical failure modes — path traversal outside indexed roots (`PATH_OUTSIDE_ROOTS`, 400) and missing file inside roots (`FILE_NOT_FOUND`, 404). Covers wire-format guarantees that in-process tests cannot certify.
 
 ## Setup
-- [ ] Working tree is the repo under change (`cd ~/Documents/workspaces/semantic-search`)
+- [ ] Working tree is the repo under change (`cd $HOME/code/semantic-search`)
 - [ ] `make build` has been run; `target/release/semantic-search-http --version` works
 - [ ] Prepare a content directory: `CONTENT_DIR=$(scenarios/helper/setup-content-dir.sh)`
 - [ ] Port `18323` is free: `lsof -i :18323` returns nothing

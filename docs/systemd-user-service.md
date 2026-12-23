@@ -42,7 +42,7 @@ After=default.target
 
 [Service]
 Type=simple
-Environment=CONTENT_PATH=%h/Documents/Obsidian/Personal,%h/Documents/Obsidian/Work
+Environment=CONTENT_PATH=%h/vaults/private-personal,%h/vaults/<vault>
 Environment=LOG_LEVEL=INFO
 ExecStart=%h/.cargo/bin/semantic-search-http --host 127.0.0.1 --port 8321
 Restart=on-failure
@@ -128,7 +128,7 @@ curl http://127.0.0.1:8321/health
 Expected response:
 
 ```json
-{"status": "ok", "paths": ["/home/YOUR_USER/Documents/Obsidian/Personal", "..."], "indexed_files": 1234}
+{"status": "ok", "paths": ["<HOME>/vaults/private-personal", "..."], "indexed_files": 1234}
 ```
 
 Follow logs:

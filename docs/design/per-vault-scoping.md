@@ -61,12 +61,13 @@ curl -s "http://127.0.0.1:8321/search?q=dark-factory%20spec&top_k=3"
 otherwise read from the user config default `~/.config/semantic-search/config.yaml`:
 
 ```yaml
+# scope roots must be absolute paths; <HOME> stands for your home directory
 scopes:
   personal:
-    - /Users/bborbe/Documents/Obsidian/Personal
-    - /Users/bborbe/Documents/workspaces/coding/docs
+    - <HOME>/vaults/private-personal
+    - <HOME>/code/coding/docs
   starcitzen:
-    - /Users/bborbe/Documents/Obsidian/StarCitizen
+    - <HOME>/vaults/private-starcitizen
 ```
 
 `src/scopes.rs` owns loading, validating and resolving the scope map, and the union of

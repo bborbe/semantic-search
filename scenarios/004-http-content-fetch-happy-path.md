@@ -7,7 +7,7 @@ status: active
 Validates that `semantic-search-http` serves `GET /content` over a real socket for the documented success modes — full file and query-focused snippet. Covers the remote-deployment claim (the whole point of the feature) which in-process `TestClient` does not exercise.
 
 ## Setup
-- [ ] Working tree is the repo under change (`cd ~/Documents/workspaces/semantic-search`)
+- [ ] Working tree is the repo under change (`cd $HOME/code/semantic-search`)
 - [ ] `make build` has been run; `target/release/semantic-search-http --version` works
 - [ ] Prepare a content directory: `CONTENT_DIR=$(scenarios/helper/setup-content-dir.sh)`
 - [ ] Port `18322` is free: `lsof -i :18322` returns nothing
